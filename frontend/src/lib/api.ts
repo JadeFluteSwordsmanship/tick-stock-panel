@@ -893,6 +893,37 @@ export interface WeStockDragonTigerPayload {
   counts?: Record<'institutional' | 'active_seats' | 'high_win_buys' | 'high_win_seats', number>
 }
 
+export interface WeStockStockDragonTigerSeat {
+  rank: number
+  name: string
+  buy_amount?: number | null
+  sell_amount?: number | null
+  net_amount?: number | null
+  hot_money_tags?: string
+}
+
+export interface WeStockStockDragonTigerReason {
+  reason: string
+  total_buy?: number | null
+  total_sell?: number | null
+  net_buy?: number | null
+  buyers: WeStockStockDragonTigerSeat[]
+  sellers: WeStockStockDragonTigerSeat[]
+}
+
+export interface WeStockStockDragonTigerPayload {
+  state: 'ok' | 'source_unavailable' | 'no_data'
+  requested_date?: string | null
+  trade_date?: string | null
+  symbol: string
+  source_code?: string
+  name?: string
+  close_price?: number | null
+  reason_count?: number
+  reasons?: WeStockStockDragonTigerReason[]
+  message?: string
+}
+
 // ===== 盘前风向标 (fuyao 专有, 复盘页) =====
 export interface AuctionBenchmarkItem {
   thscode: string
@@ -4902,6 +4933,13 @@ export const api = {
   westockDragonTiger: (date?: string) =>
     request<WeStockDragonTigerPayload>(
       `/api/market-recap/westock-dragon-tiger${date ? `?date=${encodeURIComponent(date)}` : ''}`,
+    ),
+
+  /** WeStock 个股指定交易日龙虎榜买卖五营业部席位 */
+  westockStockDragonTiger: (symbol: string, date: string) =>
+    request<WeStockStockDragonTigerPayload>(
+      `/api/market-recap/westock-dragon-tiger/stock?symbol=${encodeURIComponent(symbol)}&date=${encodeURIComponent(date)}`,
+      { quiet: true },
     ),
 
   /** 盘前风向标 (fuyao 专有; 同花顺竞价筛选名单, 含当日/次日真实收益) */

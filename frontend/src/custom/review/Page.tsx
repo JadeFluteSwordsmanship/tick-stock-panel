@@ -272,7 +272,7 @@ export function ReviewPage() {
   const displayDate = viewing?.as_of ?? meta?.as_of ?? marketQuery.data?.as_of ?? asOf ?? '最新'
   // 龙虎榜跟随复盘目标日 (历史复盘联动当期榜单); 非 ISO 日期(如"最新")取最近一期
   const dtDate = /^\d{4}-\d{2}-\d{2}$/.test(displayDate ?? '') ? displayDate : undefined
-  const [previewSymbol, setPreviewSymbol] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ symbol: string; researchDate?: string } | null>(null)
   const data = marketQuery.data
   // 主区域显示的内容:viewing(查看历史)优先于 store 的生成 content,
   // 这样点历史报告不会覆盖后台生成中的流。
@@ -361,10 +361,13 @@ export function ReviewPage() {
 
 
               {/* ===== 龙虎榜 (fuyao 专有, 资金动向上下文; 复盘日联动) ===== */}
-              <DragonTigerCard date={dtDate} onOpenStock={setPreviewSymbol} />
+              <DragonTigerCard date={dtDate} onOpenStock={symbol => setPreview({ symbol })} />
 
               {/* ===== WeStock 龙虎榜研究扩展 (独立四榜, 不覆盖 fuyao) ===== */}
-              <WeStockDragonTigerCard date={dtDate} onOpenStock={setPreviewSymbol} />
+              <WeStockDragonTigerCard
+                date={dtDate}
+                onOpenStock={(symbol, researchDate) => setPreview({ symbol, researchDate })}
+              />
 
               {/* ===== 关注点输入 ===== */}
               <div className="flex items-center gap-2 rounded-card border border-border bg-surface/80 px-3.5 py-2.5 transition-colors focus-within:border-accent/40">
@@ -713,9 +716,10 @@ export function ReviewPage() {
 
       {/* 个股日 K 详情 (龙虎榜单点击打开) */}
       <StockPreviewDialog
-        symbol={previewSymbol}
+        symbol={preview?.symbol ?? null}
+        initialResearchDate={preview?.researchDate}
         triggerInfo={null}
-        onClose={() => setPreviewSymbol(null)}
+        onClose={() => setPreview(null)}
       />
     </>
   )
@@ -1665,7 +1669,7 @@ function _WdtHighWinSeats({ seats, onOpenStock }: {
 
 export function WeStockDragonTigerCard({ date, onOpenStock }: {
   date?: string
-  onOpenStock: (symbol: string) => void
+  onOpenStock: (symbol: string, researchDate?: string) => void
 }) {
   const [expanded, setExpanded] = useState(false)
   const [tab, setTab] = useState<_WdtTabKey>('institutional')
@@ -1705,6 +1709,7 @@ export function WeStockDragonTigerCard({ date, onOpenStock }: {
   const topInstitutional = [...institutional].sort((a, b) => (b.institution_buy_amount ?? -Infinity) - (a.institution_buy_amount ?? -Infinity)).slice(0, 3)
   const topWinSeats = [...highWinSeats].sort((a, b) => (b.win_rate ?? -Infinity) - (a.win_rate ?? -Infinity)).slice(0, 3)
   const isFallback = d.state === 'fallback_prev'
+  const openStock = (symbol: string) => onOpenStock(symbol, d.trade_date ?? date)
 
   return (
     <div className="rounded-card border border-border bg-surface/80">
@@ -1728,7 +1733,7 @@ export function WeStockDragonTigerCard({ date, onOpenStock }: {
           <div className="flex items-center gap-1.5">
             <span className="text-[9px] text-muted">机构买入</span>
             {topInstitutional.map(item => (
-              <_WdtStockChip key={`${item.symbol}-${item.range_days}`} stock={item} onOpenStock={onOpenStock} />
+              <_WdtStockChip key={`${item.symbol}-${item.range_days}`} stock={item} onOpenStock={openStock} />
             ))}
           </div>
           <div className="flex items-center gap-1.5">
@@ -1764,10 +1769,10 @@ export function WeStockDragonTigerCard({ date, onOpenStock }: {
                   </button>
                 ))}
               </div>
-              {tab === 'institutional' && <_WdtInstitutionalList items={institutional} onOpenStock={onOpenStock} />}
-              {tab === 'active_seats' && <_WdtActiveSeats seats={activeSeats} onOpenStock={onOpenStock} />}
-              {tab === 'high_win_buys' && <_WdtHighWinBuys items={highWinBuys} onOpenStock={onOpenStock} />}
-              {tab === 'high_win_seats' && <_WdtHighWinSeats seats={highWinSeats} onOpenStock={onOpenStock} />}
+              {tab === 'institutional' && <_WdtInstitutionalList items={institutional} onOpenStock={openStock} />}
+              {tab === 'active_seats' && <_WdtActiveSeats seats={activeSeats} onOpenStock={openStock} />}
+              {tab === 'high_win_buys' && <_WdtHighWinBuys items={highWinBuys} onOpenStock={openStock} />}
+              {tab === 'high_win_seats' && <_WdtHighWinSeats seats={highWinSeats} onOpenStock={openStock} />}
             </div>
           </motion.div>
         )}

@@ -22,6 +22,7 @@ class WeStockError(RuntimeError):
 
 
 _DEFAULT_SCRIPT = Path.home() / ".openclaw" / "skills" / "westock-data" / "scripts" / "index.js"
+_DEFAULT_CLI = Path.home() / ".local" / "bin" / "westock"
 _PRELOAD = Path(__file__).with_name("capture_preload.mjs")
 
 
@@ -42,6 +43,23 @@ def availability() -> tuple[bool, str]:
         )
     if not _PRELOAD.is_file():
         return False, "缺少 WeStock JSON capture preload"
+    return True, "ok"
+
+
+def cli_path() -> Path:
+    configured = os.getenv("WESTOCK_CLI", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    discovered = shutil.which("westock")
+    return Path(discovered) if discovered else _DEFAULT_CLI
+
+
+def cli_availability() -> tuple[bool, str]:
+    executable = cli_path()
+    if not executable.is_file():
+        return False, "未找到 WeStock CLI；请安装后设置 WESTOCK_CLI 指向 westock 可执行文件"
+    if not os.access(executable, os.X_OK):
+        return False, f"WeStock CLI 不可执行: {executable}"
     return True, "ok"
 
 
@@ -196,3 +214,54 @@ class WeStockJSClient:
 
     def lhb(self, tab: str, date: str | None = None) -> dict[str, Any]:
         return self.lhb_tabs([tab], date)
+
+
+class WeStockCLIClient:
+    """Run the native WeStock CLI in JSON mode for research-only endpoints."""
+
+    def __init__(
+        self,
+        *,
+        executable: Path | None = None,
+        timeout: float = 60.0,
+    ) -> None:
+        self.executable = (executable or cli_path()).expanduser().resolve()
+        self.timeout = timeout
+
+    def _run_json(self, *args: str) -> Any:
+        if not self.executable.is_file():
+            raise WeStockError(f"WeStock CLI 不存在: {self.executable}")
+        if not os.access(self.executable, os.X_OK):
+            raise WeStockError(f"WeStock CLI 不可执行: {self.executable}")
+        try:
+            proc = subprocess.run(
+                [str(self.executable), "--json", *args],
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise WeStockError(f"WeStock CLI 请求超时（{self.timeout:g}s）") from exc
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            message = detail[-1] if detail else f"退出码 {proc.returncode}"
+            raise WeStockError(f"WeStock CLI 命令失败: {message}")
+        try:
+            return json.loads(proc.stdout)
+        except (TypeError, ValueError) as exc:
+            raise WeStockError("WeStock CLI 未返回有效 JSON") from exc
+
+    def stock_lhb(self, symbol: str, date: str) -> list[dict[str, Any]]:
+        payload = self._run_json(
+            "fund",
+            "lhb",
+            to_westock_symbol(symbol),
+            "--date",
+            date,
+        )
+        if not isinstance(payload, list):
+            raise WeStockError("WeStock 个股龙虎榜 JSON 结构不是列表")
+        if not all(isinstance(row, dict) for row in payload):
+            raise WeStockError("WeStock 个股龙虎榜包含非对象记录")
+        return payload

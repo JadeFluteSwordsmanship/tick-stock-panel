@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, lazy } from 'react'
+import { act, lazy, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -11,7 +11,7 @@ import type { Props } from './StockPreviewDialogContent'
 
 vi.mock('./StockPanel', () => ({
   StockPanel: ({
-    symbol, dateRange, infoBarOnly, customIndicators, visibleBars, onCustomizeInfoBar, showInfoBarCustomizer,
+    symbol, dateRange, infoBarOnly, customIndicators, visibleBars, onCustomizeInfoBar, showInfoBarCustomizer, selectedDate, rightPanelActive, rightPanel,
   }: {
     symbol: string
     dateRange: { start: string }
@@ -20,16 +20,22 @@ vi.mock('./StockPanel', () => ({
     visibleBars?: number | 'all'
     onCustomizeInfoBar?: () => void
     showInfoBarCustomizer?: boolean
+    selectedDate?: string | null
+    rightPanelActive?: boolean
+    rightPanel?: ReactNode
   }) => (
     <>
       {infoBarOnly ? <span>行情</span> : (
-        <span data-custom-indicators={!!customIndicators} data-visible-bars={visibleBars}>日线 {symbol} {dateRange.start}</span>
+        <div data-custom-indicators={!!customIndicators} data-visible-bars={visibleBars} data-selected-date={selectedDate ?? ''} data-right-panel-active={!!rightPanelActive}>日线 {symbol} {dateRange.start}{rightPanelActive ? rightPanel : null}</div>
       )}
       {showInfoBarCustomizer !== false && onCustomizeInfoBar && (
         <button type="button" aria-label="自定义信息条" onClick={onCustomizeInfoBar} />
       )}
     </>
   ),
+}))
+vi.mock('./WeStockStockDragonTigerPanel', () => ({
+  WeStockStockDragonTigerPanel: ({ symbol, date }: { symbol: string; date: string }) => <aside data-lhb-panel>{symbol} {date} 买卖五席位</aside>,
 }))
 vi.mock('./StockMultiDayIntradayChart', () => ({
   StockMultiDayIntradayChart: ({ symbol, days, customIndicators }: { symbol: string; days: number; customIndicators?: boolean }) =>
@@ -63,7 +69,7 @@ afterEach(() => {
   vi.resetModules()
 })
 
-async function setup(slots: FrontendSlotRegistration[] = []) {
+async function setup(slots: FrontendSlotRegistration[] = [], extraProps: Partial<Props> = {}) {
   const registry = await import('@/extensions/registry')
   if (slots.length) {
     await registry.loadFrontendExtensions({
@@ -75,7 +81,7 @@ async function setup(slots: FrontendSlotRegistration[] = []) {
   const { StockPreviewDialogContent } = await import('./StockPreviewDialogContent')
   const render = (stock: Pick<Props, 'symbol' | 'name'>) => {
     root.render(<QueryClientProvider client={client}>
-      <StockPreviewDialogContent {...stock} onClose={() => {}} navList={[first, second]}
+      <StockPreviewDialogContent {...stock} {...extraProps} onClose={() => {}} navList={[first, second]}
         onNavigate={(symbol, name) => render({ symbol, name })} />
     </QueryClientProvider>)
   }
@@ -121,6 +127,21 @@ it('没有扩展时，日 K 和分时正常切换，保留各自区间并刷新�
   expect(panel().textContent).toBe(daily)
   click('分时')
   expect(button('5日').getAttribute('aria-pressed')).toBe('true')
+})
+
+it('从 WeStock 榜单打开时锁定榜单日期并默认显示右侧龙虎榜', async () => {
+  await setup([], { initialResearchDate: '2026-11-30' })
+  const daily = panel().querySelector('[data-selected-date]')
+  expect(daily?.getAttribute('data-selected-date')).toBe('2026-11-30')
+  expect(daily?.getAttribute('data-right-panel-active')).toBe('true')
+  expect(panel().textContent).toContain('600000.SH 2026-11-30 买卖五席位')
+  expect(button('龙虎榜').getAttribute('aria-pressed')).toBe('true')
+
+  click('分时图')
+  expect(panel().querySelector('[data-right-panel-active]')?.getAttribute('data-right-panel-active')).toBe('false')
+  expect(panel().textContent).not.toContain('买卖五席位')
+  click('龙虎榜')
+  expect(panel().textContent).toContain('买卖五席位')
 })
 
 it('个股详情的日 K 首屏保持 60 根，半年和一年只控制加载区间', async () => {

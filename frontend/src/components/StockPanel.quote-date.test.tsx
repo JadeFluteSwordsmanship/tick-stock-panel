@@ -86,3 +86,28 @@ it('keeps paired chart alignment reserved while daily data is loading for a swit
   expect(host.querySelector('[data-history]')?.getAttribute('data-aligned')).toBe('true')
   expect(host.textContent).toContain('分时加载中…')
 })
+
+it('can replace the intraday column with a research panel without changing the daily chart', async () => {
+  await render('300339.SZ', {
+    renderer: 'lightweight',
+    customIndicators: true,
+    height: 420,
+    selectedDate: '2026-11-05',
+    rightPanelActive: true,
+    rightPanel: <aside data-research-panel>龙虎榜买卖五席位</aside>,
+  })
+  expect(host.querySelector('[data-history]')).not.toBeNull()
+  expect(host.querySelector('[data-research-panel]')?.textContent).toBe('龙虎榜买卖五席位')
+  expect(host.querySelector('output')).toBeNull()
+
+  await render('300339.SZ', {
+    renderer: 'lightweight',
+    customIndicators: true,
+    height: 420,
+    selectedDate: '2026-11-05',
+    rightPanelActive: false,
+    rightPanel: <aside data-research-panel>龙虎榜买卖五席位</aside>,
+  })
+  expect(host.querySelector('[data-research-panel]')).toBeNull()
+  expect(host.querySelector('output')?.textContent).toBe('2026-11-05')
+})

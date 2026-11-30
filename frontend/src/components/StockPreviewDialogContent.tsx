@@ -9,6 +9,7 @@ import { cnSignal } from '@/lib/signals'
 import { useCustomSignalNames } from '@/lib/useCustomSignalNames'
 import { fmtPct, cnDateFromUtc, fmtAssetPrice } from '@/lib/format'
 import { StockPanel } from '@/components/StockPanel'
+import { WeStockStockDragonTigerPanel } from '@/components/WeStockStockDragonTigerPanel'
 import { StockInfoBarCustomizer } from '@/components/StockInfoBarCustomizer'
 import { StockPreviewSettingsDialog } from '@/components/StockPreviewSettingsDialog'
 import { NavPager, NavWrapToast } from '@/components/NavPager'
@@ -45,6 +46,8 @@ export interface Props {
   navList?: NavItem[]
   /** 切股回调: 收到目标 symbol/name, 由调用方更新预览状态 */
   onNavigate?: (symbol: string, name?: string) => void
+  /** 从复盘榜单打开时的目标交易日；用于默认展示该日个股龙虎榜。 */
+  initialResearchDate?: string
 }
 
 // ===== 板块标识（与 Screener 列表一致）=====
@@ -99,8 +102,11 @@ function fmtAbnormalCalcTime(asofSec: number): string {
 }
 
 
-export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, navList: navListSource, onNavigate }: Props) {
+export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, navList: navListSource, onNavigate, initialResearchDate }: Props) {
   const [view, setView] = useState<PreviewView>('daily')
+  const [dailySideView, setDailySideView] = useState<'intraday' | 'dragon-tiger'>(initialResearchDate ? 'dragon-tiger' : 'intraday')
+  const [selectedDailyDate, setSelectedDailyDate] = useState<string | null>(initialResearchDate ?? null)
+  const [rightColumnOpen, setRightColumnOpen] = useState(true)
   const panelId = useId()
   const extensionTabs = getFrontendSlotRegistrations('stock-preview.tabs')
   const tabs = [
@@ -226,8 +232,11 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
       setSettingsDialog(null)
     } else if (prevSymbolRef.current == null) setView('daily')
     prevSymbolRef.current = symbol
+    setSelectedDailyDate(initialResearchDate ?? null)
+    setDailySideView(initialResearchDate ? 'dragon-tiger' : 'intraday')
+    setRightColumnOpen(true)
     setPriceAlertDraft(null)
-  }, [symbol])
+  }, [symbol, initialResearchDate])
 
   // StockPanel owns the quote lease and focused SSE updates, including cleanup.
 
@@ -257,6 +266,9 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
     if (!symbol) return
     if (view === 'daily') {
       qc.invalidateQueries({ queryKey: ['kline', symbol] })
+      if (dailySideView === 'dragon-tiger' && selectedDailyDate) {
+        qc.invalidateQueries({ queryKey: ['westock-stock-dragon-tiger', symbol, selectedDailyDate] })
+      }
     } else if (view === 'intraday') {
       qc.invalidateQueries({ queryKey: ['kline-minute-range', symbol] })
       qc.invalidateQueries({ queryKey: ['kline-minute', symbol] })
@@ -416,6 +428,29 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
                   ))}
                 </div>
                 {isChartView && <span className="h-4 w-px shrink-0 bg-border/70" />}
+                {view === 'daily' && (
+                  <>
+                    <div className="inline-flex shrink-0 items-center rounded border border-border/60 bg-base/60 p-0.5" aria-label="日 K 右侧面板">
+                      <button
+                        type="button"
+                        aria-pressed={dailySideView === 'intraday'}
+                        onClick={() => { setDailySideView('intraday'); setRightColumnOpen(true) }}
+                        className={`h-6 rounded px-2.5 text-[11px] transition-colors ${dailySideView === 'intraday' ? 'bg-accent/20 font-medium text-accent' : 'text-muted hover:bg-elevated/60 hover:text-secondary'}`}
+                      >
+                        分时图
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={dailySideView === 'dragon-tiger'}
+                        onClick={() => { setDailySideView('dragon-tiger'); setRightColumnOpen(true) }}
+                        className={`h-6 rounded px-2.5 text-[11px] transition-colors ${dailySideView === 'dragon-tiger' ? 'bg-accent/20 font-medium text-accent' : 'text-muted hover:bg-elevated/60 hover:text-secondary'}`}
+                      >
+                        龙虎榜
+                      </button>
+                    </div>
+                    <span className="h-4 w-px shrink-0 bg-border/70" />
+                  </>
+                )}
                 {/* 区间选择 — 随视图切换 */}
                 {view === 'daily' ? (
                   <div className="contents">
@@ -574,7 +609,18 @@ export function StockPreviewDialogContent({ symbol, name, onClose, triggerInfo, 
                   onCustomizeInfoBar={openInfoBarSettings}
                   customIndicators
                   height={420}
-                  showIntraday
+                  showIntraday={rightColumnOpen}
+                  onIntradayClose={() => setRightColumnOpen(false)}
+                  selectedDate={selectedDailyDate ?? undefined}
+                  onSelectDate={setSelectedDailyDate}
+                  rightPanelActive={dailySideView === 'dragon-tiger'}
+                  rightPanel={selectedDailyDate ? (
+                    <WeStockStockDragonTigerPanel symbol={symbol} date={selectedDailyDate} height={420} />
+                  ) : (
+                    <div className="flex min-h-[420px] items-center justify-center px-6 text-center text-xs text-muted">
+                      请先点击左侧日 K 蜡烛，选择要查询龙虎榜的交易日
+                    </div>
+                  )}
                   dateRange={dateRange}
                   visibleBars={dailyVisibleBars}
                   priceLines={monitorPriceLines}

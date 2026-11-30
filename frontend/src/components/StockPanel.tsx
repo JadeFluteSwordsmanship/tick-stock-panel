@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { type KlineRow, type FinancialMetricRecord } from '@/lib/api'
@@ -64,6 +64,9 @@ interface Props {
   visibleBars?: number | 'all'
   /** 加入自选日 (北京时间 YYYY-MM-DD); 有值时日K主图绘制「自选」竖虚线 */
   addedDate?: string | null
+  /** 日 K 右侧的研究面板；rightPanelActive=false 时仍显示原分时图。 */
+  rightPanel?: ReactNode
+  rightPanelActive?: boolean
 }
 
 export { getDefaultRange }
@@ -100,6 +103,8 @@ export function StockPanel({
   dailyKlineFlex = 'flex-1',
   visibleBars,
   addedDate,
+  rightPanel,
+  rightPanelActive = false,
   customIndicators = false,
 }: Props) {
   const [linkedPrice, setLinkedPrice] = useState<number | null>(null)
@@ -255,12 +260,12 @@ export function StockPanel({
             <button
               onClick={() => onIntradayClose ? onIntradayClose() : setIntradayDismissed(true)}
               className={renderer === 'lightweight' ? 'absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-elevated hover:text-foreground' : 'absolute -left-1.5 -top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-surface text-muted shadow-sm transition-colors hover:text-foreground hover:bg-elevated'}
-              title="收起分时图"
-              aria-label="收起分时图"
+              title={rightPanelActive ? '收起右侧面板' : '收起分时图'}
+              aria-label={rightPanelActive ? '收起右侧面板' : '收起分时图'}
             >
               <X className="h-3 w-3" />
             </button>
-            {selectedDate ? (
+            {rightPanelActive && rightPanel ? rightPanel : selectedDate ? (
               <StockIntradayChart
                 alignedLayout={pairedCharts}
                 customIndicators={customIndicators}

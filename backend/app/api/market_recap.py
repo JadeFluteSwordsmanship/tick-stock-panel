@@ -8,8 +8,9 @@
   POST /reports                保存一条复盘报告
   DELETE /reports/{report_id}  删除一条复盘报告
   GET  /dragon-tiger           龙虎榜三榜 (fuyao 专有, 历史按日缓存)
-  GET  /westock-dragon-tiger   WeStock 龙虎榜研究四榜 (历史按日缓存)
-  GET  /auction-benchmark      盘前风向标 (fuyao 专有, 含当日/次日真实收益)
+  GET  /westock-dragon-tiger        WeStock 龙虎榜研究四榜 (历史按日缓存)
+  GET  /westock-dragon-tiger/stock  WeStock 个股买卖五营业部明细
+  GET  /auction-benchmark           盘前风向标 (fuyao 专有, 含当日/次日真实收益)
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ from app.services import (
     market_recap_reports,
     preferences,
     westock_dragon_tiger,
+    westock_stock_dragon_tiger,
 )
 from app.services.market_recap import recap_market_stream
 from app.services.ndjson_heartbeat import with_heartbeat
@@ -75,6 +77,26 @@ def get_westock_dragon_tiger(
             raise HTTPException(400, f"date 格式应为 YYYY-MM-DD, 收到: {date}") from None
     return westock_dragon_tiger.get_westock_dragon_tiger(
         request.app.state.repo.store.data_dir, target
+    )
+
+
+@router.get("/westock-dragon-tiger/stock")
+def get_westock_stock_dragon_tiger(
+    request: Request,
+    symbol: str = Query(description="股票代码，例如 300339.SZ"),
+    date: str = Query(description="龙虎榜交易日 YYYY-MM-DD"),
+):
+    """WeStock 个股龙虎榜买卖五营业部席位及金额。"""
+    if len(date) != 10 or date[4:5] != "-" or date[7:8] != "-":
+        raise HTTPException(400, f"date 格式应为 YYYY-MM-DD, 收到: {date}")
+    try:
+        target = date_cls.fromisoformat(date)
+    except ValueError:
+        raise HTTPException(400, f"date 格式应为 YYYY-MM-DD, 收到: {date}") from None
+    return westock_stock_dragon_tiger.get_westock_stock_dragon_tiger(
+        request.app.state.repo.store.data_dir,
+        symbol,
+        target,
     )
 
 
