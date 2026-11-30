@@ -18,7 +18,17 @@ import {
   Database, Wand2, Copy, Download, Clock, X, Check, Trophy, ChevronDown, ChevronUp,
 } from 'lucide-react'
 
-import { api, type OverviewMarket, type AiReviewReport, type DragonTigerStockItem } from '@/lib/api'
+import {
+  api,
+  type OverviewMarket,
+  type AiReviewReport,
+  type DragonTigerStockItem,
+  type WeStockActiveSeat,
+  type WeStockHighWinBuy,
+  type WeStockHighWinSeat,
+  type WeStockInstitutionalItem,
+  type WeStockResearchStock,
+} from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { fmtPct, fmtVolume, priceColorClass } from '@/lib/format'
@@ -352,6 +362,9 @@ export function ReviewPage() {
 
               {/* ===== 龙虎榜 (fuyao 专有, 资金动向上下文; 复盘日联动) ===== */}
               <DragonTigerCard date={dtDate} onOpenStock={setPreviewSymbol} />
+
+              {/* ===== WeStock 龙虎榜研究扩展 (独立四榜, 不覆盖 fuyao) ===== */}
+              <WeStockDragonTigerCard date={dtDate} onOpenStock={setPreviewSymbol} />
 
               {/* ===== 关注点输入 ===== */}
               <div className="flex items-center gap-2 rounded-card border border-border bg-surface/80 px-3.5 py-2.5 transition-colors focus-within:border-accent/40">
@@ -1498,6 +1511,263 @@ export function DragonTigerCard({ date, onOpenStock }: {
                   onOpenStock={onOpenStock}
                 />
               )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+// ================================================================
+// WeStock 龙虎榜研究卡片 —— 与 fuyao 三榜并列，不改变核心数据源路由。
+// 四类原始 JSON 在后端完成日期校验、单位标准化和历史缓存。
+// ================================================================
+type _WdtTabKey = 'institutional' | 'active_seats' | 'high_win_buys' | 'high_win_seats'
+const _WDT_TABS: { key: _WdtTabKey; label: string }[] = [
+  { key: 'institutional', label: '机构榜' },
+  { key: 'active_seats', label: '活跃席位' },
+  { key: 'high_win_buys', label: '高胜率买入' },
+  { key: 'high_win_seats', label: '高胜率席位' },
+]
+
+function _WdtStockChip({ stock, onOpenStock }: {
+  stock: WeStockResearchStock
+  onOpenStock: (symbol: string) => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => stock.symbol && onOpenStock(stock.symbol)}
+      className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-surface/60 px-2 py-0.5 text-[10px] transition-all hover:border-accent/40 hover:text-accent"
+      title={`查看 ${stock.name || stock.symbol} 详情`}
+    >
+      <span>{stock.name || stock.symbol}</span>
+      {(() => { const b = boardTag(stock.symbol); return b && (
+        <span className={`inline-flex items-center rounded border px-1 text-[8px] font-bold leading-tight ${b.color}`}>
+          {b.label}
+        </span>
+      ) })()}
+    </button>
+  )
+}
+
+function _WdtInstitutionalList({ items, onOpenStock }: {
+  items: WeStockInstitutionalItem[]
+  onOpenStock: (symbol: string) => void
+}) {
+  if (!items.length) return <p className="py-4 text-center text-[11px] text-muted">本期无机构榜数据</p>
+  return (
+    <div className="grid gap-1.5">
+      {items.map((item, idx) => (
+        <button
+          key={`${item.symbol}-${item.range_days ?? 1}-${idx}`}
+          type="button"
+          onClick={() => onOpenStock(item.symbol)}
+          className="flex items-center gap-2.5 rounded-btn border border-border/50 bg-elevated/30 px-2.5 py-2 text-left transition-colors hover:border-accent/25"
+        >
+          <span className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-full font-mono text-[9px] font-bold', _rankCls(idx))}>{idx + 1}</span>
+          <span className="min-w-0 flex-1">
+            <span className="text-[11px] font-medium text-foreground">{item.name || item.symbol}</span>
+            <span className="ml-1.5 font-mono text-[9px] text-muted">{item.symbol}</span>
+          </span>
+          <span className={cn('w-14 text-right font-mono text-[10px]', priceColorClass(item.change_pct ?? null))}>{fmtPct(item.change_pct ?? null, 1)}</span>
+          <span className="w-20 text-right text-[9px] text-muted">机构买 {item.institution_buy_seats ?? 0} 席</span>
+          <span className={cn('w-20 text-right font-mono text-[10px]', priceColorClass(item.institution_buy_amount ?? null))}>{fmtVolume(item.institution_buy_amount ?? null)}</span>
+          <span className={cn('w-20 text-right font-mono text-[10px]', priceColorClass(item.net_amount ?? null))}>{fmtVolume(item.net_amount ?? null)}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function _WdtActiveSeats({ seats, onOpenStock }: {
+  seats: WeStockActiveSeat[]
+  onOpenStock: (symbol: string) => void
+}) {
+  if (!seats.length) return <p className="py-4 text-center text-[11px] text-muted">本期无活跃席位数据</p>
+  return (
+    <div className="grid gap-1.5">
+      {seats.map((seat, idx) => (
+        <div key={`${seat.id}-${idx}`} className="flex items-start gap-2.5 rounded-btn border border-border/50 bg-elevated/30 px-2.5 py-2">
+          <span className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-full font-mono text-[9px] font-bold', _rankCls(idx))}>{idx + 1}</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="text-[11px] font-medium text-foreground">{seat.name || seat.id}</span>
+              <span className={cn('font-mono text-[10px]', priceColorClass(seat.net_amount ?? null))}>{fmtVolume(seat.net_amount ?? null)}</span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {seat.stocks.length
+                ? seat.stocks.map(stock => <_WdtStockChip key={`${seat.id}-${stock.symbol}`} stock={stock} onOpenStock={onOpenStock} />)
+                : <span className="text-[9px] text-muted">上游未提供关联股票</span>}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function _WdtHighWinBuys({ items, onOpenStock }: {
+  items: WeStockHighWinBuy[]
+  onOpenStock: (symbol: string) => void
+}) {
+  if (!items.length) return <p className="py-4 text-center text-[11px] text-muted">本期无高胜率买入数据</p>
+  return (
+    <div className="grid gap-1.5">
+      {items.map((item, idx) => (
+        <button
+          key={`${item.symbol}-${item.range_days ?? 1}-${idx}`}
+          type="button"
+          onClick={() => onOpenStock(item.symbol)}
+          className="flex items-center gap-2.5 rounded-btn border border-border/50 bg-elevated/30 px-2.5 py-2 text-left transition-colors hover:border-accent/25"
+        >
+          <span className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-full font-mono text-[9px] font-bold', _rankCls(idx))}>{idx + 1}</span>
+          <span className="min-w-0 flex-1">
+            <span className="text-[11px] font-medium text-foreground">{item.name || item.symbol}</span>
+            <span className="ml-1.5 font-mono text-[9px] text-muted">{item.symbol}</span>
+          </span>
+          <span className={cn('w-14 text-right font-mono text-[10px]', priceColorClass(item.change_pct ?? null))}>{fmtPct(item.change_pct ?? null, 1)}</span>
+          <span className={cn('w-20 text-right font-mono text-[10px]', priceColorClass(item.net_amount ?? null))}>{fmtVolume(item.net_amount ?? null)}</span>
+          <span className="w-20 text-right font-mono text-[9px] text-secondary">超额 {item.excess_return_pct == null ? '—' : `${item.excess_return_pct.toFixed(2)}%`}</span>
+          <span className="w-14 text-right text-[9px] text-muted">胜率席 {item.win_count ?? 0}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function _WdtHighWinSeats({ seats, onOpenStock }: {
+  seats: WeStockHighWinSeat[]
+  onOpenStock: (symbol: string) => void
+}) {
+  if (!seats.length) return <p className="py-4 text-center text-[11px] text-muted">本期无高胜率席位数据</p>
+  return (
+    <div className="grid gap-1.5">
+      {seats.map((seat, idx) => (
+        <div key={`${seat.id}-${idx}`} className="flex items-start gap-2.5 rounded-btn border border-border/50 bg-elevated/30 px-2.5 py-2">
+          <span className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-full font-mono text-[9px] font-bold', _rankCls(idx))}>{idx + 1}</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="text-[11px] font-medium text-foreground">{seat.name || seat.id}</span>
+              <span className="rounded bg-accent/10 px-1.5 py-px font-mono text-[9px] text-accent">胜率 {seat.win_rate == null ? '—' : `${(seat.win_rate * 100).toFixed(1)}%`}</span>
+              <span className={cn('font-mono text-[10px]', priceColorClass(seat.net_amount ?? null))}>{fmtVolume(seat.net_amount ?? null)}</span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {seat.stocks.map(stock => <_WdtStockChip key={`${seat.id}-${stock.symbol}`} stock={stock} onOpenStock={onOpenStock} />)}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function WeStockDragonTigerCard({ date, onOpenStock }: {
+  date?: string
+  onOpenStock: (symbol: string) => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const [tab, setTab] = useState<_WdtTabKey>('institutional')
+  const q = useQuery({
+    queryKey: ['westock-dragon-tiger', date ?? 'latest'],
+    queryFn: () => api.westockDragonTiger(date),
+    staleTime: 5 * 60_000,
+    retry: 1,
+  })
+  const d = q.data
+
+  if (q.isLoading) {
+    return <div className="h-14 animate-pulse rounded-card border border-border bg-surface/70" />
+  }
+  if (d?.state === 'source_unavailable') {
+    return (
+      <div className="flex items-center gap-3 rounded-card border border-dashed border-border bg-surface/50 px-4 py-3">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-elevated/60"><Database className="h-4 w-4 text-muted/50" /></span>
+        <span className="text-[11px] text-muted">WeStock JavaScript Skill 不可用，研究四榜未加载</span>
+      </div>
+    )
+  }
+  if (!d || d.state === 'no_data') {
+    return (
+      <div className="flex items-center gap-3 rounded-card border border-border bg-surface/50 px-4 py-3">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-elevated/60"><Database className="h-4 w-4 text-muted/50" /></span>
+        <span className="text-[11px] text-muted">WeStock 龙虎榜暂不可用{d?.message ? ` (${d.message.slice(0, 48)})` : ''}</span>
+        <button onClick={() => q.refetch()} className="ml-auto text-[10px] text-accent hover:underline">重试</button>
+      </div>
+    )
+  }
+
+  const institutional = d.institutional ?? []
+  const activeSeats = d.active_seats ?? []
+  const highWinBuys = d.high_win_buys ?? []
+  const highWinSeats = d.high_win_seats ?? []
+  const topInstitutional = [...institutional].sort((a, b) => (b.institution_buy_amount ?? -Infinity) - (a.institution_buy_amount ?? -Infinity)).slice(0, 3)
+  const topWinSeats = [...highWinSeats].sort((a, b) => (b.win_rate ?? -Infinity) - (a.win_rate ?? -Infinity)).slice(0, 3)
+  const isFallback = d.state === 'fallback_prev'
+
+  return (
+    <div className="rounded-card border border-border bg-surface/80">
+      <button type="button" onClick={() => setExpanded(v => !v)} className="group flex w-full items-center gap-3 px-4 py-3 text-left">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-cyan-500/15 text-cyan-400 ring-1 ring-cyan-500/20">
+          <Database className="h-4 w-4" />
+        </span>
+        <span className="leading-tight">
+          <span className="flex items-center gap-2">
+            <span className="text-[13px] font-semibold text-foreground">WeStock 龙虎榜</span>
+            <span className="rounded border border-cyan-500/25 bg-cyan-500/10 px-1.5 py-px text-[9px] text-cyan-400">研究补充</span>
+            {isFallback && <span className="rounded border border-warning/30 bg-warning/10 px-1.5 py-px text-[9px] text-warning">显示上一期</span>}
+          </span>
+          <span className="mt-0.5 block text-[10px] text-muted">{d.trade_date} · 四类原始 JSON 标准化 · 点击{expanded ? '收起' : '展开'}</span>
+        </span>
+        <ChevronDown className={cn('ml-auto h-4 w-4 text-muted transition-transform', expanded && 'rotate-180')} />
+      </button>
+
+      {!expanded && (
+        <div className="flex flex-wrap gap-x-4 gap-y-2 px-4 pb-3">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[9px] text-muted">机构买入</span>
+            {topInstitutional.map(item => (
+              <_WdtStockChip key={`${item.symbol}-${item.range_days}`} stock={item} onOpenStock={onOpenStock} />
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[9px] text-muted">高胜率席位</span>
+            {topWinSeats.map(seat => (
+              <span key={seat.id} className="rounded-full border border-border/60 bg-elevated/40 px-2 py-0.5 text-[10px] text-secondary">
+                {seat.name} {seat.win_rate == null ? '' : `${(seat.win_rate * 100).toFixed(0)}%`}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="overflow-hidden"
+          >
+            <div className="border-t border-border/60 px-4 py-3">
+              <div className="mb-2.5 inline-flex flex-wrap items-center gap-0.5 rounded-full border border-border/50 bg-base/70 p-0.5">
+                {_WDT_TABS.map(item => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setTab(item.key)}
+                    className={cn('rounded-full px-3 py-1 text-[11px] transition-all', tab === item.key ? 'bg-cyan-500/15 font-medium text-cyan-400' : 'text-secondary hover:text-foreground')}
+                  >
+                    {item.label} <span className="ml-0.5 text-[9px] opacity-70">{d.counts?.[item.key] ?? 0}</span>
+                  </button>
+                ))}
+              </div>
+              {tab === 'institutional' && <_WdtInstitutionalList items={institutional} onOpenStock={onOpenStock} />}
+              {tab === 'active_seats' && <_WdtActiveSeats seats={activeSeats} onOpenStock={onOpenStock} />}
+              {tab === 'high_win_buys' && <_WdtHighWinBuys items={highWinBuys} onOpenStock={onOpenStock} />}
+              {tab === 'high_win_seats' && <_WdtHighWinSeats seats={highWinSeats} onOpenStock={onOpenStock} />}
             </div>
           </motion.div>
         )}

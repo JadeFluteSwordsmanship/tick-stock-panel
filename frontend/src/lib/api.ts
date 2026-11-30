@@ -837,6 +837,62 @@ export interface DragonTigerPayload {
   hot_money?: { trade_date?: string | null; count?: number | null; hot_money_items?: DragonTigerHotMoney[] }
 }
 
+// ===== WeStock 龙虎榜研究扩展 (不属于核心 Provider dataset) =====
+export interface WeStockResearchStock {
+  symbol: string
+  source_code: string
+  name: string
+}
+
+export interface WeStockInstitutionalItem extends WeStockResearchStock {
+  range_days?: number | null
+  institution_buy_seats?: number | null
+  institution_buy_amount?: number | null
+  change_pct?: number | null
+  buy_amount?: number | null
+  net_amount?: number | null
+  net_rate?: number | null
+  rank?: number | null
+}
+
+export interface WeStockActiveSeat {
+  id: string
+  name: string
+  net_amount?: number | null
+  stocks: WeStockResearchStock[]
+}
+
+export interface WeStockHighWinBuy extends WeStockResearchStock {
+  range_days?: number | null
+  net_amount?: number | null
+  change_pct?: number | null
+  buy_amount?: number | null
+  sell_amount?: number | null
+  excess_return_pct?: number | null
+  win_count?: number | null
+  branches: { id: string; name: string; win_rate?: number | null; net_amount?: number | null }[]
+}
+
+export interface WeStockHighWinSeat {
+  id: string
+  name: string
+  net_amount?: number | null
+  win_rate?: number | null
+  stocks: WeStockResearchStock[]
+}
+
+export interface WeStockDragonTigerPayload {
+  state: 'ok' | 'fallback_prev' | 'source_unavailable' | 'no_data'
+  requested_date?: string | null
+  trade_date?: string | null
+  message?: string
+  institutional?: WeStockInstitutionalItem[]
+  active_seats?: WeStockActiveSeat[]
+  high_win_buys?: WeStockHighWinBuy[]
+  high_win_seats?: WeStockHighWinSeat[]
+  counts?: Record<'institutional' | 'active_seats' | 'high_win_buys' | 'high_win_seats', number>
+}
+
 // ===== 盘前风向标 (fuyao 专有, 复盘页) =====
 export interface AuctionBenchmarkItem {
   thscode: string
@@ -4840,6 +4896,12 @@ export const api = {
   dragonTiger: (date?: string) =>
     request<DragonTigerPayload>(
       `/api/market-recap/dragon-tiger${date ? `?date=${encodeURIComponent(date)}` : ''}`,
+    ),
+
+  /** WeStock 龙虎榜研究四榜 (机构/活跃席位/高胜率买入/高胜率席位) */
+  westockDragonTiger: (date?: string) =>
+    request<WeStockDragonTigerPayload>(
+      `/api/market-recap/westock-dragon-tiger${date ? `?date=${encodeURIComponent(date)}` : ''}`,
     ),
 
   /** 盘前风向标 (fuyao 专有; 同花顺竞价筛选名单, 含当日/次日真实收益) */

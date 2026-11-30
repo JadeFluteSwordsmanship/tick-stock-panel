@@ -1,0 +1,15 @@
+name: westock
+display_name: "WeStock（腾讯自选股）"
+runtime: none
+entry: app.plugins.westock.provider:WeStockProvider
+check: app.plugins.westock.provider:availability
+datasets: [financial]
+description: |
+  复用本机 OpenClaw `westock-data` JavaScript Skill 的原始 JSON 响应。
+  仅接管财务报表，保留 `InfoPublDate` 作为公告日期以防回测前视；
+  日K、分钟和实时行情继续使用 TickFlow 或其他已配置来源。
+install_hint: "安装 OpenClaw westock-data Skill，或设置 WESTOCK_JS_CLI 指向其 scripts/index.js"
+usage_notes:
+  - "财务：利润表、资产负债表、现金流量表；公告日期缺失时不会用于基本面回测。"
+  - "龙虎榜等研究数据属于扩展能力，不伪装为核心 financial/daily 数据集。"
+  - "通过 Node preload 捕获上游 JSON，不解析 Markdown，也不提取 Skill 内凭据。"
