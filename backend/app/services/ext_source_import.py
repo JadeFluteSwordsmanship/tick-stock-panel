@@ -14,9 +14,11 @@
 from __future__ import annotations
 
 import json
+import platform
 import re
 import shutil
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -91,24 +93,54 @@ def custom_root() -> Path:
     return frontend_root() / "src" / "custom"
 
 
-def find_esbuild() -> Path | None:
-    """按常见包管理器布局发现 esbuild 二进制; 找不到再退回 PATH。
+def _esbuild_platform_tag() -> str | None:
+    system = {
+        "darwin": "darwin",
+        "linux": "linux",
+        "win32": "win32",
+        "freebsd": "freebsd",
+        "openbsd": "openbsd",
+        "netbsd": "netbsd",
+        "sunos": "sunos",
+        "aix": "aix",
+    }.get(sys.platform)
+    machine = {
+        "x86_64": "x64",
+        "amd64": "x64",
+        "i386": "ia32",
+        "i686": "ia32",
+        "arm64": "arm64",
+        "aarch64": "arm64",
+        "armv7l": "arm",
+        "ppc64": "ppc64",
+        "ppc64le": "ppc64",
+        "riscv64": "riscv64",
+        "s390x": "s390x",
+        "loongarch64": "loong64",
+    }.get(platform.machine().lower())
+    return f"{system}-{machine}" if system and machine else None
 
-    pnpm 布局下 esbuild 是 vite 的传递依赖, 不出现在 .bin —— 必须扫
-    .pnpm/@esbuild+<ver>/node_modules/@esbuild/<platform>/bin/esbuild。
+
+def find_esbuild() -> Path | None:
+    """按当前 OS/CPU 发现可执行的 esbuild；找不到再退回 PATH。
+
+    pnpm lockfile 可能同时安装多个平台的可选包，不能按字母序取第一个，
+    否则 macOS 会误选 aix-ppc64 并在执行时触发 Exec format error。
     """
     root = frontend_root()
     candidates: list[Path] = [root / "node_modules" / ".bin" / "esbuild"]
-    candidates.extend(sorted((root / "node_modules" / ".pnpm").glob(
-        "@esbuild+*/node_modules/@esbuild/*/bin/esbuild")))
-    candidates.extend(sorted((root / "node_modules" / "@esbuild").glob(
-        "*/bin/esbuild")))
-    for c in candidates:
-        if c.is_file():
-            return c
+    tag = _esbuild_platform_tag()
+    if tag:
+        candidates.extend(sorted((root / "node_modules" / ".pnpm").glob(
+            f"@esbuild+{tag}@*/node_modules/@esbuild/{tag}/bin/esbuild")))
+        candidates.append(root / "node_modules" / "@esbuild" / tag / "bin" / "esbuild")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
     from shutil import which
-    exe = which("esbuild")
-    return Path(exe) if exe else None
+
+    executable = which("esbuild")
+    return Path(executable) if executable else None
 
 
 def namespace_source_path(namespace: str) -> Path:
