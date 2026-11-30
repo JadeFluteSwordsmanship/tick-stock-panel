@@ -16,8 +16,8 @@ BACKEND_URL="http://127.0.0.1:${BACKEND_PORT}/health"
 FRONTEND_URL="http://127.0.0.1:${FRONTEND_PORT}/"
 
 # Finder starts .command files with a minimal PATH. Include common Apple Silicon,
-# Intel Homebrew, Conda, and Node locations without depending on shell profiles.
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/miniforge3/bin:$HOME/miniconda3/bin:$HOME/anaconda3/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+# Intel Homebrew and user-local tool locations without depending on shell profiles.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 
 show_error() {
     local message="$1"
@@ -37,34 +37,12 @@ is_ready() {
 }
 
 find_tsp_python() {
-    local candidate=""
-    local conda_base=""
+    local candidate="$BACKEND_DIR/.venv/bin/python"
 
-    if [ "${CONDA_DEFAULT_ENV:-}" = "tsp" ] && [ -x "${CONDA_PREFIX:-}/bin/python" ]; then
-        printf '%s\n' "$CONDA_PREFIX/bin/python"
+    if [ -x "$candidate" ]; then
+        printf '%s\n' "$candidate"
         return 0
     fi
-
-    if command -v conda >/dev/null 2>&1; then
-        conda_base="$(conda info --base 2>/dev/null || true)"
-        candidate="$conda_base/envs/tsp/bin/python"
-        if [ -x "$candidate" ]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    fi
-
-    for candidate in \
-        "$HOME/miniforge3/envs/tsp/bin/python" \
-        "$HOME/miniconda3/envs/tsp/bin/python" \
-        "$HOME/anaconda3/envs/tsp/bin/python" \
-        "/opt/homebrew/Caskroom/miniforge/base/envs/tsp/bin/python" \
-        "/usr/local/Caskroom/miniforge/base/envs/tsp/bin/python"; do
-        if [ -x "$candidate" ]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done
 
     return 1
 }
@@ -85,7 +63,8 @@ find_node() {
         /opt/homebrew/bin/node \
         /usr/local/bin/node \
         "$HOME"/.nvm/versions/node/*/bin/node \
-        "$HOME"/.volta/bin/node; do
+        "$HOME"/.volta/bin/node \
+        "$HOME"/.workbuddy/binaries/node/versions/*/bin/node; do
         if [ -x "$candidate" ]; then
             node_path="$candidate"
         fi
@@ -100,7 +79,7 @@ find_node() {
 }
 
 PYTHON_EXE="$(find_tsp_python || true)"
-[ -n "$PYTHON_EXE" ] || show_error "Conda environment 'tsp' was not found."
+[ -n "$PYTHON_EXE" ] || show_error "The uv-managed backend environment was not found. Run '(cd backend && uv sync --frozen)' once."
 
 NODE_EXE="$(find_node || true)"
 [ -n "$NODE_EXE" ] || show_error "Node.js was not found. Install Node.js 20 or newer."
@@ -117,33 +96,35 @@ mkdir -p "$LOG_DIR" || show_error "Could not create data/logs."
 
 if ! is_ready "$BACKEND_URL" && ! is_ready "$FRONTEND_URL"; then
     [ -f "$SYNC_SCRIPT" ] || show_error "User data sync helper is missing: $SYNC_SCRIPT"
-    "$PYTHON_EXE" "$SYNC_SCRIPT" pull || show_error "Could not safely synchronize portable user data."
+    env -u PYTHONPATH "$PYTHON_EXE" "$SYNC_SCRIPT" pull || show_error "Could not safely synchronize portable user data."
 fi
 
 if ! is_ready "$BACKEND_URL"; then
-    (
-        cd "$BACKEND_DIR" || exit 1
-        nohup "$PYTHON_EXE" -m uvicorn app.main:app \
-            --env-file "$ENV_FILE" \
-            --host 127.0.0.1 \
-            --port "$BACKEND_PORT" \
-            >>"$LOG_DIR/launcher-backend.out.log" \
-            2>>"$LOG_DIR/launcher-backend.err.log" \
-            </dev/null &
-    ) || show_error "Could not start the backend."
+    cd "$BACKEND_DIR" || show_error "Could not enter the backend directory."
+    nohup env -u PYTHONPATH "$PYTHON_EXE" -m uvicorn app.main:app \
+        --env-file "$ENV_FILE" \
+        --host 127.0.0.1 \
+        --port "$BACKEND_PORT" \
+        >>"$LOG_DIR/launcher-backend.out.log" \
+        2>>"$LOG_DIR/launcher-backend.err.log" \
+        </dev/null &
+    backend_pid=$!
+    cd "$ROOT_DIR" || show_error "Could not return to the project directory."
+    kill -0 "$backend_pid" 2>/dev/null || show_error "Could not start the backend."
 fi
 
 if ! is_ready "$FRONTEND_URL"; then
-    (
-        cd "$FRONTEND_DIR" || exit 1
-        nohup env BACKEND_HOST=127.0.0.1 BACKEND_PORT="$BACKEND_PORT" \
-            "$NODE_EXE" "$VITE_SCRIPT" \
-            --host 127.0.0.1 \
-            --port "$FRONTEND_PORT" \
-            >>"$LOG_DIR/launcher-frontend.out.log" \
-            2>>"$LOG_DIR/launcher-frontend.err.log" \
-            </dev/null &
-    ) || show_error "Could not start the frontend."
+    cd "$FRONTEND_DIR" || show_error "Could not enter the frontend directory."
+    nohup env -u NODE_OPTIONS BACKEND_HOST=127.0.0.1 BACKEND_PORT="$BACKEND_PORT" \
+        "$NODE_EXE" "$VITE_SCRIPT" \
+        --host 127.0.0.1 \
+        --port "$FRONTEND_PORT" \
+        >>"$LOG_DIR/launcher-frontend.out.log" \
+        2>>"$LOG_DIR/launcher-frontend.err.log" \
+        </dev/null &
+    frontend_pid=$!
+    cd "$ROOT_DIR" || show_error "Could not return to the project directory."
+    kill -0 "$frontend_pid" 2>/dev/null || show_error "Could not start the frontend."
 fi
 
 elapsed=0
