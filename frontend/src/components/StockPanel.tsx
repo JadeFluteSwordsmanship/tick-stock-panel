@@ -201,7 +201,7 @@ export function StockPanel({
   const intradayColumnVisible = showIntraday && !intradayDismissed && (
     !!selectedDate || (renderer === 'lightweight' && customIndicators && kline.isPending)
   )
-  const pairedCharts = renderer === 'lightweight' && customIndicators && intradayColumnVisible
+  const pairedCharts = renderer === 'lightweight' && customIndicators && intradayColumnVisible && !rightPanelActive
   if (!symbol) return null
 
   // 财务指标最新一期（metrics 按 period_end 排序，取首项）

@@ -97,6 +97,7 @@ it('can replace the intraday column with a research panel without changing the d
     rightPanel: <aside data-research-panel>龙虎榜买卖五席位</aside>,
   })
   expect(host.querySelector('[data-history]')).not.toBeNull()
+  expect(host.querySelector('[data-history]')?.getAttribute('data-aligned')).toBe('false')
   expect(host.querySelector('[data-research-panel]')?.textContent).toBe('龙虎榜买卖五席位')
   expect(host.querySelector('output')).toBeNull()
 
