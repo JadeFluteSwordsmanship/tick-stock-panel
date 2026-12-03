@@ -100,6 +100,9 @@ describe('FactorEditor 参数表', () => {
     expect(input('参数 2 值').value).toBe('35')
     expect((container.querySelector('[aria-label="公式语言"]') as HTMLSelectElement).value).toBe('python')
     expect((container.querySelector('[aria-label="公式语言"]') as HTMLSelectElement).disabled).toBe(true)
+    expect(container.textContent).toContain('参数名（公式中引用）')
+    // 回归: 参数行必须是显式 grid, 否则 w-full 会把名称列压成一条看不见的窄缝
+    expect(input('参数 1 名称').parentElement?.className).toContain('grid-cols-[')
 
     // 60 → 80、35 → 45: 只改参数框, 公式文本不动
     const formulaBefore = (container.querySelector('textarea') as HTMLTextAreaElement).value
@@ -128,6 +131,22 @@ describe('FactorEditor 参数表', () => {
 
     // 保存后编辑态同步, 不再误报「未保存的定义变更」
     expect([...container.querySelectorAll('button')].some(b => b.textContent?.includes('保存元数据'))).toBe(true)
+  })
+
+  it('后端按字母序返回参数时，常用的 n_peak / center_len 仍置顶可见', async () => {
+    // 复刻 /api/factors 的实际返回顺序 (FactorSpec.parameters 是 sorted tuple)
+    mocks.library.mockResolvedValue({ factors: [{ ...ITEM, parameters: {
+      center_atrr: 0.5, center_depth: 0.6, center_len: 35, center_volr: 0.5,
+      n_peak: 60, rally_high: 2, width_len: 10, w_depth: 0.25,
+    } }] })
+    await renderEditor()
+    expect(input('参数 1 名称').value).toBe('n_peak')
+    expect(input('参数 1 值').value).toBe('60')
+    expect(input('参数 2 名称').value).toBe('center_len')
+    expect(input('参数 2 值').value).toBe('35')
+    expect(input('参数 3 名称').value).toBe('width_len')
+    expect(input('参数 4 名称').value).toBe('center_depth')
+    expect(input('参数 5 名称').value).toBe('center_atrr')
   })
 
   it('非法参数名前端拦截, 不发请求', async () => {

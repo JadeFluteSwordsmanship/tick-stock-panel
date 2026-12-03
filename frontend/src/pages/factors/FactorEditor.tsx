@@ -8,6 +8,10 @@ import { QK } from '@/lib/queryKeys'
 import { selectableDefinitions, definitionOptionLabel } from '@/lib/definitionOptions'
 
 const INPUT_CLS = 'w-full rounded-input border border-border bg-surface px-2.5 py-1.5 text-xs focus:border-accent focus:outline-none'
+// 参数表用独立类 + 显式 grid: INPUT_CLS 的 w-full 会和 flex-1 / w-28 抢宽度,
+// 导致参数名列被 flex 压缩到几乎为 0 (截图里只剩一条空窄框)。
+const PARAM_INPUT_CLS = 'h-7 w-full min-w-0 rounded-input border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-accent focus:outline-none'
+const PARAM_GRID_CLS = 'grid grid-cols-[minmax(8rem,1fr)_7rem_1.75rem] items-center gap-1.5'
 const CHIP_CLS = 'shrink-0 rounded-btn border border-border bg-base/60 px-1.5 py-0.5 font-mono text-[10px] text-secondary transition-colors hover:border-accent/40 hover:text-accent cursor-pointer'
 
 const DEFAULT_FORMULA = 'rank(-ts_sum(change_pct, 5))'
@@ -90,6 +94,20 @@ function sameParams(a: Record<string, number>, b: Record<string, number>): boole
   return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key])
 }
 
+/** 后端返回的参数按名字排序, 21 个参数里最常用的窗口/中心值会被埋在中间。
+ *  把常见调参项置顶, 其余保持字母序, 方便「把 60 改 80 / 35 改 45」一眼找到。 */
+const PARAM_PRIORITY = ['n_peak', 'center_len', 'width_len', 'center_depth', 'width_depth']
+
+function paramRowsFrom(params: Record<string, number> | undefined): ParamRow[] {
+  const rank = (name: string) => {
+    const index = PARAM_PRIORITY.indexOf(name)
+    return index === -1 ? PARAM_PRIORITY.length : index
+  }
+  return Object.entries(params ?? {})
+    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+    .map(([key, value]) => ({ key, value: String(value) }))
+}
+
 /** 因子编辑器: 写公式 → 校验 → 试算 → 保存; 支持编辑已有自定义因子 (版本提升)。 */
 export function FactorEditor({ editId = '' }: { editId?: string }) {
   const navigate = useNavigate()
@@ -159,7 +177,7 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
     const itemLang = item.lang === 'python' ? 'python' : 'dsl'
     const itemParams = item.parameters ?? {}
     setLang(itemLang)
-    setParamRows(Object.entries(itemParams).map(([key, value]) => ({ key, value: String(value) })))
+    setParamRows(paramRowsFrom(itemParams))
     setEditing({
       id: item.id, label: item.label, group: item.group,
       formula: item.formula, description: item.description ?? '', direction: item.direction,
@@ -359,7 +377,7 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
                   // 从「我的因子」起步时连参数表/语言一并带过来, 否则公式里的参数名会悬空
                   if (mine) {
                     setLang(mine.lang === 'python' ? 'python' : 'dsl')
-                    setParamRows(Object.entries(mine.parameters ?? {}).map(([key, val]) => ({ key, value: String(val) })))
+                    setParamRows(paramRowsFrom(mine.parameters))
                   } else {
                     setParamRows([])
                   }
@@ -398,7 +416,7 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
             <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
               <span className="font-medium text-foreground">
                 参数（{paramRows.length}）
-                <span className="font-normal text-muted"> · 公式里用参数名引用，改数值不用改公式</span>
+                <span className="font-normal text-muted"> · 公式里用参数名引用，改数值不用改公式；常用调参项已置顶，列表可滚动</span>
               </span>
               <button
                 type="button"
@@ -408,12 +426,19 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
                 + 新增参数
               </button>
             </div>
-            <div className="max-h-44 space-y-1 overflow-y-auto">
+            <div className="max-h-60 space-y-1 overflow-y-auto pr-0.5">
               {paramRows.length === 0 && (
                 <div className="text-muted">暂无参数。公式可直接写常量；添加参数后即可在这里单独调参。</div>
               )}
+              {paramRows.length > 0 && (
+                <div className={`${PARAM_GRID_CLS} pb-0.5 font-medium text-muted`}>
+                  <span>参数名（公式中引用）</span>
+                  <span>数值</span>
+                  <span />
+                </div>
+              )}
               {paramRows.map((row, index) => (
-                <div key={index} className="flex items-center gap-1.5">
+                <div key={index} className={PARAM_GRID_CLS}>
                   <input
                     value={row.key}
                     onChange={event => {
@@ -421,8 +446,10 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
                       setParamRows(rows => rows.map((r, i) => (i === index ? { ...r, key: next } : r)))
                       setValidation(null); setTrial(null); setSavedId('')
                     }}
+                    spellCheck={false}
                     placeholder="参数名（如 center_len）"
-                    className={`${INPUT_CLS} h-7 flex-1 font-mono`}
+                    title={row.key ? `参数名：${row.key}` : '填写参数名'}
+                    className={PARAM_INPUT_CLS}
                     aria-label={`参数 ${index + 1} 名称`}
                   />
                   <input
@@ -434,7 +461,8 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
                       setParamRows(rows => rows.map((r, i) => (i === index ? { ...r, value: next } : r)))
                       setValidation(null); setTrial(null); setSavedId('')
                     }}
-                    className={`${INPUT_CLS} h-7 w-28 font-mono`}
+                    title={`${row.key || '参数'} 的当前值`}
+                    className={PARAM_INPUT_CLS}
                     aria-label={`参数 ${index + 1} 值`}
                   />
                   <button
