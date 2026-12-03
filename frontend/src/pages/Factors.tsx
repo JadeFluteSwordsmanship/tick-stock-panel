@@ -45,6 +45,12 @@ const CREATE_MODES: { id: CreateMode; label: string }[] = [
 export function Factors() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [candidatesOpen, setCandidatesOpen] = useState(false)
+  // 候选方案 → 组合/合成的预填成员; seq 递增用于强制重挂载创建页以应用新预置。
+  const [memberPreset, setMemberPreset] = useState<{
+    mode: 'composite' | 'synthesis'
+    ids: string[]
+    seq: number
+  } | null>(null)
   const navigate = useNavigate()
 
   const requestedTab = searchParams.get('tab')
@@ -159,10 +165,16 @@ export function Factors() {
             <div className="min-h-0 flex-1">
               {createMode === 'editor' && <FactorEditor key={editId} editId={editId} />}
               {createMode === 'composite' && (
-                <FactorComposite onOpenSynthesis={() => patchParams({ mode: 'synthesis', focus: null, edit: null })} />
+                <FactorComposite
+                  key={`composite-${memberPreset?.seq ?? 0}`}
+                  initialMembers={memberPreset?.mode === 'composite' ? memberPreset.ids : undefined}
+                  onOpenSynthesis={() => patchParams({ mode: 'synthesis', focus: null, edit: null })}
+                />
               )}
               {createMode === 'synthesis' && (
                 <FactorSynthesis
+                  key={`synthesis-${memberPreset?.seq ?? 0}`}
+                  initialMembers={memberPreset?.mode === 'synthesis' ? memberPreset.ids : undefined}
                   onInspect={factorId => patchParams({
                     tab: 'discover', view: 'batch', focus: factorId, edit: null, mode: null,
                   })}
@@ -186,6 +198,16 @@ export function Factors() {
             setCandidatesOpen(false)
             // 跨页「载入复测」: 候选经 router state 交给回测策略页消费
             navigate('/backtest?tab=strategy', { state: { loadCandidate: candidate } })
+          }}
+          onEqualWeightCombine={ids => {
+            setCandidatesOpen(false)
+            setMemberPreset(current => ({ mode: 'composite', ids, seq: (current?.seq ?? 0) + 1 }))
+            patchParams({ tab: 'create', mode: 'composite', view: null, edit: null, focus: null })
+          }}
+          onOpenSynthesis={ids => {
+            setCandidatesOpen(false)
+            setMemberPreset(current => ({ mode: 'synthesis', ids, seq: (current?.seq ?? 0) + 1 }))
+            patchParams({ tab: 'create', mode: 'synthesis', view: null, edit: null, focus: null })
           }}
         />
       )}

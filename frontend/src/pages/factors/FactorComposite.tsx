@@ -1,21 +1,49 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Combine, Save, Search } from 'lucide-react'
+import { Combine, Save } from 'lucide-react'
 import { toast } from '@/components/Toast'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
+import { FactorSourceToolbar } from './FactorSourceToolbar'
+import {
+  DEFAULT_FILTER,
+  type FactorFilterState,
+  STATUS_LABEL,
+  buildCandidateMeta,
+  candidateIdsByIc,
+  filterFactorOptions,
+  formatIc,
+  isComposable,
+} from './factorSourceFilter'
 
 const INPUT_CLS = 'w-full rounded-input border border-border bg-surface px-2.5 py-1.5 text-xs focus:border-accent focus:outline-none'
 const MAX_MEMBERS = 8
+const NO_MEMBERS: string[] = []
 
 type WeightMode = 'manual' | 'equal'
 
-export function FactorComposite({ onOpenSynthesis }: { onOpenSynthesis?: () => void }) {
-  const [query, setQuery] = useState('')
-  const [members, setMembers] = useState<Record<string, number>>({})
+/** 候选方案对话框「等权组合」跳转时预填的成员 (最多 MAX_MEMBERS 个)。 */
+function initialMemberMap(ids: string[]): Record<string, number> {
+  return Object.fromEntries(ids.filter(Boolean).slice(0, MAX_MEMBERS).map(id => [id, 1]))
+}
+
+export function FactorComposite({
+  onOpenSynthesis,
+  initialMembers = NO_MEMBERS,
+}: {
+  onOpenSynthesis?: () => void
+  initialMembers?: string[]
+}) {
+  const [filter, setFilter] = useState<FactorFilterState>({
+    ...DEFAULT_FILTER,
+    source: initialMembers.length > 0 ? 'candidates' : 'all',
+  })
+  const [members, setMembers] = useState<Record<string, number>>(() => initialMemberMap(initialMembers))
   const [mode, setMode] = useState<WeightMode>('equal')
-  const [label, setLabel] = useState('')
+  const [label, setLabel] = useState(initialMembers.length > 0 ? '候选方案等权组合' : '')
   const [saveId, setSaveId] = useState('')
+  const memberList = Object.entries(members)
+  const presetApplied = useRef(false)
 
   const queryClient = useQueryClient()
   const lib = useQuery({
@@ -23,6 +51,8 @@ export function FactorComposite({ onOpenSynthesis }: { onOpenSynthesis?: () => v
     queryFn: () => api.factorLibrary(),
     staleTime: 60_000,
   })
+  // 发现页「加入候选」的产物: 同一 QueryKey 与候选方案对话框共享缓存。
+  const candidates = useQuery({ queryKey: QK.researchCandidates, queryFn: api.researchCandidates })
   const save = useMutation({
     mutationFn: () => api.factorCompositeCreate({
       id: saveId.trim() || undefined,
@@ -39,20 +69,50 @@ export function FactorComposite({ onOpenSynthesis }: { onOpenSynthesis?: () => v
     onError: (error: Error) => toast(`保存失败 · ${error.message}`, 'error'),
   })
 
-  // 后端 composite 成员允许任何已注册因子 (store.to_spec 用 get_factor 校验),
-  // 自定义因子/custom 因子必须可选, 否则「研究线→组合」链路被前端硬切断。
-  // 归档因子只影响可见性, 不再作为新组合的候选; 复合因子暂不开放嵌套。
-  const candidates = useMemo(() => {
-    const keyword = query.trim().toLowerCase()
-    return (lib.data?.factors ?? []).filter(item =>
-      (item.kind === 'base' || item.kind === 'virtual' || item.kind === 'custom')
-      && !item.archived
-    ).filter(item =>
-      !keyword || `${item.id} ${item.label} ${item.group}`.toLowerCase().includes(keyword)
-    )
-  }, [lib.data, query])
+  const factors = lib.data?.factors ?? []
+  const candidateMeta = useMemo(
+    () => buildCandidateMeta(candidates.data?.items ?? []),
+    [candidates.data],
+  )
+  const composableIds = useMemo(
+    () => new Set(factors.filter(isComposable).map(item => item.id)),
+    [factors],
+  )
+  // 只统计候选方案里「现在还能用」的因子, 避免归档/删除后计数虚高。
+  const candidateCount = useMemo(
+    () => [...candidateMeta.values()].filter(meta => composableIds.has(meta.id)).length,
+    [candidateMeta, composableIds],
+  )
+  const options = useMemo(
+    () => filterFactorOptions(factors, filter, candidateMeta),
+    [factors, filter, candidateMeta],
+  )
 
-  const memberList = Object.entries(members)
+  // 候选方案对话框可能传来已归档/已删除的 id: 因子库加载完成后按注册表过滤一次。
+  // 只在首次加载时应用 (路由切换换预置时组件会由 key 强制重挂载)。
+  useEffect(() => {
+    if (presetApplied.current || initialMembers.length === 0 || lib.isLoading) return
+    presetApplied.current = true
+    const valid = initialMembers.filter(id => composableIds.has(id)).slice(0, MAX_MEMBERS)
+    setMembers(initialMemberMap(valid))
+    if (valid.length > 0) setMode('equal')
+  }, [initialMembers, lib.isLoading, composableIds])
+
+  const patchFilter = (patch: Partial<FactorFilterState>) =>
+    setFilter(current => ({ ...current, ...patch }))
+  const addCandidates = () => {
+    const remaining = MAX_MEMBERS - memberList.length
+    if (remaining <= 0) return
+    const fresh = options.filter(option => !(option.factor.id in members))
+    const ids = candidateIdsByIc(fresh, remaining)
+    if (ids.length === 0) return
+    setMembers(current => ({
+      ...current,
+      ...Object.fromEntries(ids.map(id => [id, 1])),
+    }))
+    setMode('equal')
+  }
+
   const effectiveWeights = mode === 'equal'
     ? Object.fromEntries(memberList.map(([id]) => [id, 1 / Math.max(memberList.length, 1)]))
     : members
@@ -70,25 +130,30 @@ export function FactorComposite({ onOpenSynthesis }: { onOpenSynthesis?: () => v
   }
   const weightSum = Object.values(effectiveWeights).reduce((left, right) => left + right, 0)
 
-  const labelOf = (id: string) =>
-    (lib.data?.factors ?? []).find(item => item.id === id)?.label ?? id
+  const labelOf = (id: string) => factors.find(item => item.id === id)?.label ?? id
 
   return (
     <div className="grid h-full min-h-0 grid-cols-1 gap-3 overflow-hidden xl:grid-cols-[20rem_minmax(0,1fr)]">
       <section className="flex min-h-0 flex-col gap-2 overflow-hidden rounded-card border border-border bg-surface/80 p-3">
-        <div className="flex items-center gap-2">
-          <Search className="h-3.5 w-3.5 text-muted" />
-          <input
-            type="text"
-            value={query}
-            onChange={event => setQuery(event.target.value)}
-            placeholder="搜索因子加入组合"
-            className={INPUT_CLS}
-          />
-        </div>
+        <FactorSourceToolbar
+          state={filter}
+          onChange={patchFilter}
+          candidateCount={candidateCount}
+          visibleCount={options.length}
+          onAddCandidates={addCandidates}
+          addDisabled={memberList.length >= MAX_MEMBERS}
+          searchPlaceholder="搜索因子加入组合"
+        />
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
           {lib.isLoading && <div className="py-4 text-center text-[10px] text-muted">因子库加载中…</div>}
-          {candidates.map(item => {
+          {!lib.isLoading && options.length === 0 && (
+            <div className="py-6 text-center text-[10px] leading-relaxed text-muted">
+              {filter.source === 'candidates'
+                ? '没有匹配的候选方案因子。可在右上角「候选方案」里查看，或切到「全部」来源。'
+                : '没有匹配的因子，换个关键词或来源试试。'}
+            </div>
+          )}
+          {options.map(({ factor: item, meta }) => {
             const selected = item.id in members
             return (
               <button
@@ -96,21 +161,34 @@ export function FactorComposite({ onOpenSynthesis }: { onOpenSynthesis?: () => v
                 type="button"
                 onClick={() => toggleMember(item.id)}
                 disabled={!selected && memberList.length >= MAX_MEMBERS}
-                className={`flex w-full items-center justify-between gap-2 rounded-btn border px-2 py-1.5 text-left text-[11px] transition-colors disabled:opacity-40 ${selected
+                className={`flex w-full flex-col gap-0.5 rounded-btn border px-2 py-1.5 text-left text-[11px] transition-colors disabled:opacity-40 ${selected
                   ? 'border-accent/60 bg-accent/10 text-accent'
                   : 'border-border bg-surface text-secondary hover:border-accent/40'
                 }`}
               >
-                <span className="min-w-0 flex-1 truncate">
-                  {item.label}
-                  <span className="ml-1 font-mono text-[9px] text-muted">{item.id}</span>
-                  {item.kind === 'custom' && (
-                    <span className="ml-1 rounded border border-accent/30 px-1 py-px text-[9px] text-accent/80">
-                      自定义{item.status === 'draft' ? ' · 草稿' : ''}
-                    </span>
-                  )}
+                <span className="flex min-w-0 items-center gap-1">
+                  <span className="min-w-0 flex-1 truncate">
+                    {item.label}
+                    <span className="ml-1 font-mono text-[9px] text-muted">{item.id}</span>
+                  </span>
+                  {selected && <span aria-hidden>✓</span>}
                 </span>
-                {selected && <span aria-hidden>✓</span>}
+                {meta && (
+                  <span className="flex flex-wrap items-center gap-1.5 text-[9px] text-muted">
+                    <span className="rounded border border-cyan-400/30 bg-cyan-400/10 px-1 py-px text-cyan-400">
+                      候选 · {STATUS_LABEL[meta.status]}
+                    </span>
+                    <span className="font-mono" title="检验时的 IC 均值">IC {formatIc(meta.icMean)}</span>
+                    {meta.ir != null && (
+                      <span className="font-mono" title="检验时的 IR">IR {meta.ir.toFixed(2)}</span>
+                    )}
+                  </span>
+                )}
+                {!meta && item.kind === 'custom' && (
+                  <span className="text-[9px] text-muted">
+                    自定义{item.status === 'draft' ? ' · 草稿' : ''}
+                  </span>
+                )}
               </button>
             )
           })}
@@ -128,8 +206,9 @@ export function FactorComposite({ onOpenSynthesis }: { onOpenSynthesis?: () => v
         </div>
 
         {memberList.length === 0 ? (
-          <div className="rounded-btn border border-dashed border-border px-3 py-8 text-center text-xs text-muted">
-            从左侧选择 2~{MAX_MEMBERS} 个因子开始构建组合。
+          <div className="rounded-btn border border-dashed border-border px-3 py-8 text-center text-xs leading-relaxed text-muted">
+            从左侧选择 2~{MAX_MEMBERS} 个因子开始构建组合。<br />
+            想用挖掘出的有效因子？点左侧「候选方案」来源，或在右上角候选方案里勾选后一键建组合。
           </div>
         ) : (
           <>

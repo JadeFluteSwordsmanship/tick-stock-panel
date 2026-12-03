@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, BookmarkCheck, CheckCircle2, Clock3, Link2, Loader2, RotateCcw, Trash2, X, XCircle } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookmarkCheck, CheckCircle2, Clock3, Combine, Link2, Loader2, RotateCcw, Sparkles, Trash2, X, XCircle } from 'lucide-react'
 import { Modal } from '@/components/Modal'
 import { toast } from '@/components/Toast'
 import { api, type ResearchCandidate, type ResearchCandidateStatus, type ScoringDirection } from '@/lib/api'
@@ -43,13 +43,26 @@ function metricSummary(item: ResearchCandidate) {
   ].filter(Boolean).join(' · ') || '暂无指标摘要'
 }
 
-export function ResearchCandidatesDialog({ onClose, onLoadStrategy }: {
+/** 组合/合成成员上限, 与 FactorComposite / FactorSynthesis 的 MAX_MEMBERS 对齐。 */
+const MAX_COMBINE = 8
+
+export function ResearchCandidatesDialog({
+  onClose,
+  onLoadStrategy,
+  onEqualWeightCombine,
+  onOpenSynthesis,
+}: {
   onClose: () => void
   /** 策略候选「载入复测」: 把保存的 config 回填到回测表单 (由回测页接线) */
   onLoadStrategy?: (candidate: ResearchCandidate) => void
+  /** 勾选多个因子候选 → 因子组合页等权预填 */
+  onEqualWeightCombine?: (sourceIds: string[]) => void
+  /** 勾选多个因子候选 → 合成研究页预填成员 */
+  onOpenSynthesis?: (sourceIds: string[]) => void
 }) {
   const queryClient = useQueryClient()
   const [kind, setKind] = useState<'all' | 'factor' | 'strategy'>('all')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [linkDraft, setLinkDraft] = useState<LinkDraft | null>(null)
   const candidates = useQuery({ queryKey: QK.researchCandidates, queryFn: api.researchCandidates })
   const strategies = useQuery({ queryKey: QK.strategyLinkOptions(), queryFn: () => api.strategyList() })
@@ -62,6 +75,27 @@ export function ResearchCandidatesDialog({ onClose, onLoadStrategy }: {
     const items = candidates.data?.items ?? []
     return kind === 'all' ? items : items.filter(item => item.kind === kind)
   }, [candidates.data, kind])
+  // 同一因子可能保存过多条候选 (不同区间/参数), 批量动作按 source_id 去重。
+  const selectableIds = useMemo(() => {
+    const ids: string[] = []
+    for (const item of visible) {
+      if (item.kind !== 'factor' || !item.source_id || !supportedFactors.has(item.source_id)) continue
+      if (!ids.includes(item.source_id)) ids.push(item.source_id)
+    }
+    return ids
+  }, [visible, supportedFactors])
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const canCombine = selectedIds.length >= 2 && selectedIds.length <= MAX_COMBINE
+  const showCombine = Boolean(onEqualWeightCombine || onOpenSynthesis)
+
+  const toggleSelected = (id: string) => setSelectedIds(current =>
+    current.includes(id)
+      ? current.filter(item => item !== id)
+      : current.length < MAX_COMBINE ? [...current, id] : current,
+  )
+  const selectAllVisible = () => setSelectedIds(
+    selectableIds.length === selectedIds.length ? [] : selectableIds.slice(0, MAX_COMBINE),
+  )
 
   const update = useMutation({
     mutationFn: ({ id, status }: { id: string; status: ResearchCandidateStatus }) =>
@@ -169,7 +203,18 @@ export function ResearchCandidatesDialog({ onClose, onLoadStrategy }: {
             {label}
           </button>
         ))}
-        <span className="ml-auto text-[11px] text-muted">{visible.length} 个</span>
+        {showCombine && (
+          <button
+            type="button"
+            onClick={selectAllVisible}
+            disabled={selectableIds.length === 0 || factorColumns.isLoading}
+            title="勾选当前列表中仍存在于因子库的全部因子候选（最多 8 个）"
+            className="ml-auto rounded-btn border border-border px-2 py-1 text-[11px] text-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-40"
+          >
+            {selectableIds.length > 0 && selectableIds.length === selectedIds.length ? '取消全选' : '全选可见因子'}
+          </button>
+        )}
+        <span className={`text-[11px] text-muted ${showCombine ? '' : 'ml-auto'}`}>{visible.length} 个</span>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -198,6 +243,17 @@ export function ResearchCandidatesDialog({ onClose, onLoadStrategy }: {
             <div className="grid grid-cols-1 gap-3 px-4 py-3 md:grid-cols-[minmax(0,1fr)_8rem_7rem] md:items-center">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
+                  {showCombine && item.kind === 'factor' && (
+                    <input
+                      type="checkbox"
+                      checked={selectedSet.has(item.source_id)}
+                      disabled={!factorSupported || factorColumns.isLoading || (!selectedSet.has(item.source_id) && selectedIds.length >= MAX_COMBINE)}
+                      onChange={() => toggleSelected(item.source_id)}
+                      aria-label={`选择因子 ${item.name}`}
+                      title={!factorSupported ? '该因子已不在当前因子库中' : '勾选后可批量建等权组合或送合成研究'}
+                      className="h-3.5 w-3.5 shrink-0 accent-accent disabled:opacity-40"
+                    />
+                  )}
                   <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-medium ${item.kind === 'factor'
                     ? 'border-cyan-400/30 bg-cyan-400/10 text-cyan-400'
                     : 'border-amber-400/30 bg-amber-400/10 text-amber-400'
@@ -345,6 +401,50 @@ export function ResearchCandidatesDialog({ onClose, onLoadStrategy }: {
           )
         })}
       </div>
+
+      {showCombine && (
+        <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface/60 px-4 py-2.5">
+          <span className="text-[11px] text-muted">
+            已勾选 <span className="font-mono text-foreground">{selectedIds.length}</span>/{MAX_COMBINE} 个因子
+            {!canCombine && selectedIds.length > 0 && <span className="ml-1 text-warning">（至少 2 个）</span>}
+          </span>
+          <div className="ml-auto flex items-center gap-1.5">
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="rounded-btn px-2 py-1.5 text-[11px] text-muted hover:text-foreground"
+              >
+                清空
+              </button>
+            )}
+            {onOpenSynthesis && (
+              <button
+                type="button"
+                onClick={() => onOpenSynthesis(selectedIds)}
+                disabled={!canCombine}
+                title="用勾选的因子作为合成研究页的成员 (Ridge / Boosting 拟合未来收益)"
+                className="inline-flex h-8 items-center gap-1.5 rounded-btn border border-border px-2.5 text-[11px] font-medium text-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                送合成研究
+              </button>
+            )}
+            {onEqualWeightCombine && (
+              <button
+                type="button"
+                onClick={() => onEqualWeightCombine(selectedIds)}
+                disabled={!canCombine}
+                title="在「因子组合」页预填这些因子并使用均等权重"
+                className="inline-flex h-8 items-center gap-1.5 rounded-btn bg-accent px-3 text-[11px] font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Combine className="h-3.5 w-3.5" />
+                等权组合
+              </button>
+            )}
+          </div>
+        </footer>
+      )}
     </Modal>
   )
 }

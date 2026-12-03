@@ -1,10 +1,21 @@
 /** ML 合成研究 — 用因子库成员拟合未来收益, 产出可注册的单因子。 */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BrainCircuit, Play, Search, Trash2, TriangleAlert } from 'lucide-react'
+import { BrainCircuit, Play, Trash2, TriangleAlert } from 'lucide-react'
 import { toast } from '@/components/Toast'
 import { api, type SynthesisRunSummary } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
+import { FactorSourceToolbar } from './FactorSourceToolbar'
+import {
+  DEFAULT_FILTER,
+  type FactorFilterState,
+  STATUS_LABEL,
+  buildCandidateMeta,
+  candidateIdsByIc,
+  filterFactorOptions,
+  formatIc,
+  isComposable,
+} from './factorSourceFilter'
 
 const INPUT_CLS = 'h-8 w-full min-w-0 rounded-input border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground focus:border-accent focus:outline-none'
 const LABEL_CLS = 'text-[10px] text-muted'
@@ -33,8 +44,14 @@ const DEFAULTS = {
   expanding: true,
 }
 
+const NO_MEMBERS: string[] = []
+
 function fmt(value: number | null | undefined, digits = 4): string {
   return value == null || !Number.isFinite(value) ? '—' : value.toFixed(digits)
+}
+
+function initialMemberList(ids: string[]): string[] {
+  return [...new Set(ids.filter(Boolean))].slice(0, MAX_MEMBERS)
 }
 
 function NumberField({ label, value, onChange, title }: {
@@ -57,22 +74,35 @@ function NumberField({ label, value, onChange, title }: {
   )
 }
 
-export function FactorSynthesis({ onInspect }: { onInspect?: (factorId: string) => void }) {
+export function FactorSynthesis({
+  onInspect,
+  initialMembers = NO_MEMBERS,
+}: {
+  onInspect?: (factorId: string) => void
+  /** 候选方案对话框「送合成研究」跳转时预填的成员 id */
+  initialMembers?: string[]
+}) {
   const queryClient = useQueryClient()
-  const [query, setQuery] = useState('')
-  const [members, setMembers] = useState<string[]>([])
-  const [label, setLabel] = useState('')
+  const [filter, setFilter] = useState<FactorFilterState>({
+    ...DEFAULT_FILTER,
+    source: initialMembers.length > 0 ? 'candidates' : 'all',
+  })
+  const [members, setMembers] = useState<string[]>(() => initialMemberList(initialMembers))
+  const [label, setLabel] = useState(initialMembers.length > 0 ? '候选方案合成' : '')
   const [factorId, setFactorId] = useState('')
   const [params, setParams] = useState(DEFAULTS)
   const [jobId, setJobId] = useState('')
   const [selectedRun, setSelectedRun] = useState<string | null>(null)
   const [blockedDelete, setBlockedDelete] = useState<{ id: string; references: string[] } | null>(null)
+  const presetApplied = useRef(false)
 
   const lib = useQuery({
     queryKey: QK.factorLibrary('all'),
     queryFn: () => api.factorLibrary(),
     staleTime: 60_000,
   })
+  // 与「候选方案」对话框 / 因子组合页共用同一 QueryKey 缓存。
+  const researchCandidates = useQuery({ queryKey: QK.researchCandidates, queryFn: api.researchCandidates })
   const runs = useQuery({
     queryKey: ['factor-synthesis-runs'],
     queryFn: () => api.factorSynthesisRuns(),
@@ -142,12 +172,40 @@ export function FactorSynthesis({ onInspect }: { onInspect?: (factorId: string) 
     },
   })
 
-  const candidates = useMemo(() => {
-    const keyword = query.trim().toLowerCase()
-    return (lib.data?.factors ?? [])
-      .filter(item => (item.kind === 'base' || item.kind === 'virtual' || item.kind === 'custom') && !item.archived)
-      .filter(item => !keyword || `${item.id} ${item.label} ${item.group}`.toLowerCase().includes(keyword))
-  }, [lib.data, query])
+  const factors = lib.data?.factors ?? []
+  const candidateMeta = useMemo(
+    () => buildCandidateMeta(researchCandidates.data?.items ?? []),
+    [researchCandidates.data],
+  )
+  const composableIds = useMemo(
+    () => new Set(factors.filter(isComposable).map(item => item.id)),
+    [factors],
+  )
+  const candidateCount = useMemo(
+    () => [...candidateMeta.values()].filter(meta => composableIds.has(meta.id)).length,
+    [candidateMeta, composableIds],
+  )
+  const options = useMemo(
+    () => filterFactorOptions(factors, filter, candidateMeta),
+    [factors, filter, candidateMeta],
+  )
+
+  // 候选方案里可能残留已归档/已删除的因子 id: 库加载完成后只保留注册表里的。
+  useEffect(() => {
+    if (presetApplied.current || initialMembers.length === 0 || lib.isLoading) return
+    presetApplied.current = true
+    setMembers(initialMemberList(initialMembers.filter(id => composableIds.has(id))))
+  }, [initialMembers, lib.isLoading, composableIds])
+
+  const patchFilter = (patch: Partial<FactorFilterState>) =>
+    setFilter(current => ({ ...current, ...patch }))
+  const addCandidates = () => {
+    const remaining = MAX_MEMBERS - members.length
+    if (remaining <= 0) return
+    const fresh = options.filter(option => !members.includes(option.factor.id))
+    const ids = candidateIdsByIc(fresh, remaining)
+    if (ids.length > 0) setMembers(current => [...current, ...ids])
+  }
 
   const toggle = (id: string) => setMembers(current =>
     current.includes(id) ? current.filter(item => item !== id)
@@ -230,12 +288,25 @@ export function FactorSynthesis({ onInspect }: { onInspect?: (factorId: string) 
         </label>
 
         <div className="mt-1 border-t border-border pt-2">
-          <div className="flex items-center gap-2">
-            <Search className="h-3.5 w-3.5 text-muted" />
-            <input type="text" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索成员因子" className={INPUT_CLS} />
-          </div>
+          <FactorSourceToolbar
+            state={filter}
+            onChange={patchFilter}
+            candidateCount={candidateCount}
+            visibleCount={options.length}
+            onAddCandidates={addCandidates}
+            addDisabled={members.length >= MAX_MEMBERS}
+            searchPlaceholder="搜索成员因子"
+          />
           <div className="mt-1.5 max-h-52 space-y-1 overflow-y-auto pr-0.5">
-            {candidates.map(item => {
+            {lib.isLoading && <div className="py-3 text-center text-[10px] text-muted">因子库加载中…</div>}
+            {!lib.isLoading && options.length === 0 && (
+              <div className="py-5 text-center text-[10px] leading-relaxed text-muted">
+                {filter.source === 'candidates'
+                  ? '没有匹配的候选方案因子。可在右上角「候选方案」里查看，或切到「全部」来源。'
+                  : '没有匹配的因子，换个关键词或来源试试。'}
+              </div>
+            )}
+            {options.map(({ factor: item, meta }) => {
               const selected = members.includes(item.id)
               return (
                 <button
@@ -243,15 +314,26 @@ export function FactorSynthesis({ onInspect }: { onInspect?: (factorId: string) 
                   type="button"
                   onClick={() => toggle(item.id)}
                   disabled={!selected && members.length >= MAX_MEMBERS}
-                  className={`flex w-full items-center justify-between gap-2 rounded-btn border px-2 py-1.5 text-left text-[11px] transition-colors disabled:opacity-40 ${selected
+                  className={`flex w-full flex-col gap-0.5 rounded-btn border px-2 py-1.5 text-left text-[11px] transition-colors disabled:opacity-40 ${selected
                     ? 'border-accent/60 bg-accent/10 text-accent'
                     : 'border-border bg-surface text-secondary hover:border-accent/40'}`}
                 >
-                  <span className="min-w-0 flex-1 truncate">
-                    {item.label}
-                    <span className="ml-1 font-mono text-[9px] text-muted">{item.id}</span>
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="min-w-0 flex-1 truncate">
+                      {item.label}
+                      <span className="ml-1 font-mono text-[9px] text-muted">{item.id}</span>
+                    </span>
+                    {selected && <span aria-hidden>✓</span>}
                   </span>
-                  {selected && <span aria-hidden>✓</span>}
+                  {meta && (
+                    <span className="flex flex-wrap items-center gap-1.5 text-[9px] text-muted">
+                      <span className="rounded border border-cyan-400/30 bg-cyan-400/10 px-1 py-px text-cyan-400">
+                        候选 · {STATUS_LABEL[meta.status]}
+                      </span>
+                      <span className="font-mono" title="检验时的 IC 均值">IC {formatIc(meta.icMean)}</span>
+                      {meta.ir != null && <span className="font-mono">IR {meta.ir.toFixed(2)}</span>}
+                    </span>
+                  )}
                 </button>
               )
             })}

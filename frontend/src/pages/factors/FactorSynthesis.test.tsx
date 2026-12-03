@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   job: vi.fn(),
   detail: vi.fn(),
   remove: vi.fn(),
+  candidates: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -23,6 +24,7 @@ vi.mock('@/lib/api', () => ({
     factorSynthesisJob: mocks.job,
     factorSynthesisRunDetail: mocks.detail,
     factorSynthesisDelete: mocks.remove,
+    researchCandidates: mocks.candidates,
   },
 }))
 vi.mock('@/components/Toast', () => ({ toast: vi.fn() }))
@@ -65,15 +67,15 @@ let root: Root
 let qc: QueryClient
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
-async function render(onInspect = vi.fn()) {
+async function render(onInspect = vi.fn(), initialMembers?: string[]) {
   await act(async () => {
     root.render(
       <QueryClientProvider client={qc}>
-        <FactorSynthesis onInspect={onInspect} />
+        <FactorSynthesis onInspect={onInspect} initialMembers={initialMembers} />
       </QueryClientProvider>,
     )
   })
-  await act(async () => { await tick() })
+  await act(async () => { await tick(); await tick() })
 }
 
 function button(text: string): HTMLButtonElement {
@@ -98,6 +100,7 @@ beforeEach(() => {
   mocks.job.mockReset().mockResolvedValue({ id: 'j1', status: 'queued', progress: 5, message: '加载因子面板', result: null, error: null })
   mocks.detail.mockReset().mockResolvedValue({ ...DONE.result, config: {}, folds: [] })
   mocks.remove.mockReset().mockResolvedValue({ ok: true, id: 'cf_ml_new' })
+  mocks.candidates.mockReset().mockResolvedValue({ items: [] })
 })
 afterEach(() => { act(() => root.unmount()); qc.clear(); container.innerHTML = '' })
 
@@ -221,4 +224,36 @@ it('跨机器模型缺失时明确告警，非法 id 禁止启动', async () => 
   })
   expect(button('运行合成并注册因子').disabled).toBe(true)
   expect(container.textContent).toContain('因子 id 需匹配')
+})
+
+it('「候选方案」来源只显示挖掘过的因子并可一键加入成员', async () => {
+  mocks.candidates.mockResolvedValue({ items: [
+    {
+      id: 'c1', kind: 'factor', name: 'GTJA070 检验', source_id: 'uf_alpha070',
+      config: {}, metrics: { ic_mean: 0.0412, ir: 0.33 }, data_as_of: null,
+      status: 'validated', created_at: '', updated_at: '',
+    },
+    {
+      id: 'c2', kind: 'strategy', name: '策略候选占位', source_id: 'ignored',
+      config: {}, metrics: {}, data_as_of: null,
+      status: 'pending', created_at: '', updated_at: '',
+    },
+  ] })
+  await render()
+  await act(async () => { button('候选方案').click() })
+  const text = container.textContent ?? ''
+  expect(text).toContain('GTJA070 成交额6日波动')
+  expect(text).not.toContain('5日动量')
+  expect(text).toContain('候选 · 已验证')
+  expect(text).toContain('IC +0.0412')
+  await act(async () => { button('按 |IC| 加入候选方案因子').click() })
+  expect(container.textContent).toContain('已选 1/8 个成员')
+})
+
+it('候选方案跳转预填成员会过滤掉已归档 / 不存在的 id', async () => {
+  await render(vi.fn(), ['uf_alpha070', 'momentum_5d', 'uf_rank_open', 'ghost_id'])
+  expect(container.textContent).toContain('已选 2/8 个成员')
+  expect((container.querySelector('input[placeholder="例如 量价低波合成"]') as HTMLInputElement).value)
+    .toBe('候选方案合成')
+  expect(container.textContent).not.toContain('ghost_id')
 })
