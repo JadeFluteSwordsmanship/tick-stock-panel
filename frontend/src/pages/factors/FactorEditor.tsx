@@ -78,6 +78,16 @@ interface EditingFactor {
   description: string
   direction: string
   version: number
+  parameters: Record<string, number>
+}
+
+interface ParamRow { key: string; value: string }
+
+const PARAM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,31}$/
+
+function sameParams(a: Record<string, number>, b: Record<string, number>): boolean {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key])
 }
 
 /** 因子编辑器: 写公式 → 校验 → 试算 → 保存; 支持编辑已有自定义因子 (版本提升)。 */
@@ -85,6 +95,8 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [formula, setFormula] = useState(DEFAULT_FORMULA)
+  const [lang, setLang] = useState<'dsl' | 'python'>('dsl')
+  const [paramRows, setParamRows] = useState<ParamRow[]>([])
   const [assetType, setAssetType] = useState<'stock' | 'etf'>('stock')
   const [validation, setValidation] = useState<FactorValidateResponse | null>(null)
   const [trial, setTrial] = useState<FactorTrialResponse | null>(null)
@@ -116,18 +128,48 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
     return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b, 'zh'))
   }, [columns.data])
 
+  // 参数表 → 请求体; 非法输入在 paramError 里拦截, 不发请求
+  const paramPayload = useMemo(() => {
+    const out: Record<string, number> = {}
+    for (const row of paramRows) {
+      const key = row.key.trim()
+      if (key && Number.isFinite(Number(row.value))) out[key] = Number(row.value)
+    }
+    return out
+  }, [paramRows])
+
+  const paramError = useMemo(() => {
+    const seen = new Set<string>()
+    for (const row of paramRows) {
+      const key = row.key.trim()
+      if (!key) continue
+      if (!PARAM_NAME_RE.test(key)) return `参数名「${key}」非法（字母开头，仅字母/数字/下划线，≤32 字符）`
+      if (seen.has(key)) return `参数名「${key}」重复`
+      seen.add(key)
+      if (row.value.trim() === '' || !Number.isFinite(Number(row.value))) {
+        return `参数「${key}」的值必须是有限数字`
+      }
+    }
+    return ''
+  }, [paramRows])
+
   const loadForEdit = (id: string) => {
     const item = customFactors.find(f => f.id === id)
     if (!item) return
+    const itemLang = item.lang === 'python' ? 'python' : 'dsl'
+    const itemParams = item.parameters ?? {}
+    setLang(itemLang)
+    setParamRows(Object.entries(itemParams).map(([key, value]) => ({ key, value: String(value) })))
     setEditing({
       id: item.id, label: item.label, group: item.group,
-      formula: item.formula, description: '', direction: item.direction,
-      version: item.version,
+      formula: item.formula, description: item.description ?? '', direction: item.direction,
+      version: item.version, parameters: itemParams,
     })
     setFormula(item.formula)
     setSaveLabel(item.label)
     setSaveGroup(item.group)
     setSaveId(item.id)
+    setSaveDescription(item.description ?? '')
     setDirection((item.direction === 'high' || item.direction === 'low') ? item.direction : 'none')
     setValidation(null)
     setTrial(null)
@@ -144,32 +186,50 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
   }, [editId, customFactors.length])
 
   const validate = useMutation({
-    mutationFn: () => api.factorValidate(formula),
+    mutationFn: () => {
+      if (paramError) throw new Error(paramError)
+      return api.factorValidate(formula, { lang, parameters: paramPayload })
+    },
     onSuccess: data => setValidation(data),
   })
   const runTrial = useMutation({
-    mutationFn: () => api.factorTrial({ formula, asset_type: assetType, days: 40 }),
+    mutationFn: () => {
+      if (paramError) throw new Error(paramError)
+      return api.factorTrial({ formula, asset_type: assetType, days: 40, lang, parameters: paramPayload })
+    },
     onSuccess: data => setTrial(data),
   })
   const save = useMutation({
     mutationFn: () => {
+      if (paramError) throw new Error(paramError)
       const payload = {
         label: saveLabel.trim(),
         group: saveGroup.trim() || '自定义',
         formula,
+        parameters: paramPayload,
         description: saveDescription.trim(),
         direction,
       }
       return editing
         ? api.factorCustomUpdate(editing.id, payload)
-        : api.factorCustomCreate({ ...payload, id: saveId.trim() || undefined })
+        : api.factorCustomCreate({ ...payload, lang, id: saveId.trim() || undefined })
     },
     onSuccess: data => {
       setSavedId(data.id)
       setSavedVersion(data.version)
-      if (editing) setEditing({ ...editing, version: data.version })
+      // 保存后把「已注册的定义」同步回编辑态, 否则参数/公式仍被判为未保存
+      if (editing) setEditing({
+        ...editing,
+        version: data.version,
+        formula,
+        parameters: paramPayload,
+        label: saveLabel.trim(),
+        group: saveGroup.trim() || '自定义',
+        description: saveDescription.trim(),
+        direction,
+      })
       toast(editing
-        ? `${data.id} 已更新到 v${data.version}${'status' in data && data.status === 'draft' ? ' (公式变化, 状态回草稿)' : ''}`
+        ? `${data.id} 已更新到 v${data.version}${'status' in data && data.status === 'draft' ? ' (公式/参数变化, 状态回草稿)' : ''}`
         : `已注册自定义因子 ${data.id} (v${data.version})，可在因子库与检验页使用`, 'success')
       void queryClient.invalidateQueries({ queryKey: ['factors-library'] })
     },
@@ -181,7 +241,9 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
     validate.mutate()
   }
   const canTrial = validation?.ok === true && !runTrial.isPending
-  const formulaDirty = editing != null && editing.formula !== formula
+  // 公式或参数任一变化都算定义变更 → 服务端重新编译/提升版本/回草稿
+  const definitionDirty = editing != null
+    && (editing.formula !== formula || !sameParams(editing.parameters, paramPayload))
 
   // 点击错误 → 聚焦并选中出错位置附近的片段
   const locateError = (offset: number | undefined) => {
@@ -214,13 +276,14 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
   }
 
   // 模板/我的因子整体替换公式; 非初始内容时先确认, 防误触丢失半成品
-  const applyTemplate = (next: string) => {
+  const applyTemplate = (next: string): boolean => {
     const untouched = !editing && (formula === DEFAULT_FORMULA || formula.trim() === '')
-    if (!untouched && !window.confirm('当前公式将被整体替换, 继续?')) return
+    if (!untouched && !window.confirm('当前公式将被整体替换, 继续?')) return false
     setFormula(next)
     setValidation(null)
     setTrial(null)
     setSavedId('')
+    return true
   }
 
   return (
@@ -240,7 +303,14 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
             <select
               value={editing?.id ?? ''}
               onChange={event => {
-                if (!event.target.value) { setEditing(null); return }
+                if (!event.target.value) {
+                  setEditing(null)
+                  setLang('dsl')
+                  setParamRows([])
+                  setValidation(null)
+                  setTrial(null)
+                  return
+                }
                 loadForEdit(event.target.value)
               }}
               className="ml-auto h-7 max-w-[14rem] shrink-0 rounded-input border border-border bg-surface px-1.5 text-[10px] text-secondary"
@@ -256,7 +326,27 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
 
         <div>
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-            <label className="shrink-0 text-xs font-medium text-secondary">公式 (DSL)</label>
+            <div className="flex items-center gap-2">
+              <label className="shrink-0 text-xs font-medium text-secondary">
+                公式 ({lang === 'python' ? 'Python 表达式' : 'DSL'})
+              </label>
+              <select
+                value={lang}
+                disabled={!!editing}
+                onChange={event => {
+                  setLang(event.target.value as 'dsl' | 'python')
+                  setValidation(null)
+                  setTrial(null)
+                  setSavedId('')
+                }}
+                className="h-6 shrink-0 rounded-input border border-border bg-surface px-1 text-[10px] text-secondary disabled:opacity-60"
+                aria-label="公式语言"
+                title={editing ? '语言在因子创建后不可更改' : '选择公式语言'}
+              >
+                <option value="dsl">DSL</option>
+                <option value="python">Python 表达式 (T2)</option>
+              </select>
+            </div>
             <select
               className="h-7 shrink-0 rounded-input border border-border bg-surface px-1.5 text-[10px] text-secondary"
               onChange={event => {
@@ -265,7 +355,15 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
                 const mine = value.startsWith('my:') ? customFactors.find(f => f.id === value.slice(3)) : undefined
                 const template = TEMPLATES.find(item => item.label === value)
                 const next = mine?.formula ?? template?.formula
-                if (next != null) applyTemplate(next)
+                if (next != null && applyTemplate(next)) {
+                  // 从「我的因子」起步时连参数表/语言一并带过来, 否则公式里的参数名会悬空
+                  if (mine) {
+                    setLang(mine.lang === 'python' ? 'python' : 'dsl')
+                    setParamRows(Object.entries(mine.parameters ?? {}).map(([key, val]) => ({ key, value: String(val) })))
+                  } else {
+                    setParamRows([])
+                  }
+                }
                 event.target.value = ''
               }}
               aria-label="从模板开始"
@@ -294,6 +392,70 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
             className="w-full resize-y rounded-input border border-border bg-base/60 px-3 py-2 font-mono text-xs leading-relaxed text-foreground focus:border-accent focus:outline-none"
             placeholder="例如: rank(-ts_sum(change_pct, 5))"
           />
+
+          {/* 参数表: 公式里写参数名, 数值在这里改; 保存时服务端自动重新编译并注册 */}
+          <div className="mt-2 rounded-btn border border-border/60 bg-base/40 px-2.5 py-1.5 text-[10px]">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+              <span className="font-medium text-foreground">
+                参数（{paramRows.length}）
+                <span className="font-normal text-muted"> · 公式里用参数名引用，改数值不用改公式</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setParamRows(rows => [...rows, { key: '', value: '1' }])}
+                className="rounded border border-border bg-surface px-1.5 py-0.5 text-secondary transition-colors hover:border-accent/40 hover:text-accent"
+              >
+                + 新增参数
+              </button>
+            </div>
+            <div className="max-h-44 space-y-1 overflow-y-auto">
+              {paramRows.length === 0 && (
+                <div className="text-muted">暂无参数。公式可直接写常量；添加参数后即可在这里单独调参。</div>
+              )}
+              {paramRows.map((row, index) => (
+                <div key={index} className="flex items-center gap-1.5">
+                  <input
+                    value={row.key}
+                    onChange={event => {
+                      const next = event.target.value
+                      setParamRows(rows => rows.map((r, i) => (i === index ? { ...r, key: next } : r)))
+                      setValidation(null); setTrial(null); setSavedId('')
+                    }}
+                    placeholder="参数名（如 center_len）"
+                    className={`${INPUT_CLS} h-7 flex-1 font-mono`}
+                    aria-label={`参数 ${index + 1} 名称`}
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    value={row.value}
+                    onChange={event => {
+                      const next = event.target.value
+                      setParamRows(rows => rows.map((r, i) => (i === index ? { ...r, value: next } : r)))
+                      setValidation(null); setTrial(null); setSavedId('')
+                    }}
+                    className={`${INPUT_CLS} h-7 w-28 font-mono`}
+                    aria-label={`参数 ${index + 1} 值`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setParamRows(rows => rows.filter((_, i) => i !== index))
+                      setValidation(null); setTrial(null); setSavedId('')
+                    }}
+                    className="h-7 w-7 shrink-0 rounded border border-border text-muted transition-colors hover:border-danger/40 hover:text-danger"
+                    aria-label={`删除参数 ${row.key || index + 1}`}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+            {paramError && <div className="mt-1 text-danger">{paramError}</div>}
+            <div className="mt-1 text-muted">
+              改完点「校验 → 试算」看新 IC，再「保存」：服务端按新参数重新编译、提升版本并注册，无需手动改源码或重新注册。
+            </div>
+          </div>
         </div>
 
         {/* 算子/字段点选插入: 写公式不用背名字 */}
@@ -555,7 +717,7 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
                         className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-btn bg-accent px-3 text-xs font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Save className="h-3.5 w-3.5" />
-                        {save.isPending ? '保存中…' : editing ? (formulaDirty ? '保存新版本 (回草稿)' : '保存元数据') : '保存 (草稿态)'}
+                        {save.isPending ? '保存中…' : editing ? (definitionDirty ? '保存新版本 (回草稿)' : '保存元数据') : '保存 (草稿态)'}
                       </button>
                       {savedId && !save.isPending && (
                         <button
@@ -569,7 +731,7 @@ export function FactorEditor({ editId = '' }: { editId?: string }) {
                     </div>
                     <div className="mt-1 text-[10px] text-muted">
                       {editing
-                        ? '公式变化会保存为新版本并回草稿态 (需重新检验后激活); 仅改名称/分组保留当前状态。'
+                        ? '公式或参数变化会保存为新版本并回草稿态 (需重新检验后激活); 仅改名称/分组/描述保留当前状态。'
                         : '保存后状态为 draft；到「发现」页跑完整检验确认有效后，在因子库中激活。'}
                     </div>
                     {savedId && savedVersion != null && (

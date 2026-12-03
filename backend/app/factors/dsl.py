@@ -17,12 +17,14 @@ from __future__ import annotations
 import copy
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
 import polars as pl
 
+from app.factors.parameters import parameter_cache_key
 from app.factors.registry import factor_dependencies, factor_warmup_bars, get_factor
 
 FACTOR_COLUMN = "__dsl_factor__"
@@ -828,12 +830,19 @@ def compile_formula(
 
 
 @lru_cache(maxsize=256)
-def _compile_cached(text: str, revision: int) -> CompiledFormula:
-    return compile_formula(text)
+def _compile_cached(
+    text: str, parameters: tuple[tuple[str, float], ...], revision: int
+) -> CompiledFormula:
+    return compile_formula(text, parameters=dict(parameters) or None)
 
 
-def compile_formula_cached(text: str) -> CompiledFormula:
+def compile_formula_cached(
+    text: str, parameters: Mapping[str, float] | None = None
+) -> CompiledFormula:
     from app.factors.registry import registry_cache_revision
 
     revision = registry_cache_revision()
-    return compile_formula(text) if revision is None else _compile_cached(text, revision)
+    key = parameter_cache_key(parameters)
+    if revision is None:
+        return compile_formula(text, parameters=dict(key) or None)
+    return _compile_cached(text, key, revision)

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.factors import store
 from app.factors.dsl import FACTOR_COLUMN, compile_formula
+from app.factors.parameters import MAX_FACTOR_PARAMETERS, normalize_parameters
 from app.factors.py_expr import compile_python_expression
 from app.factors.registry import (
     all_factors,
@@ -35,6 +36,7 @@ def list_factors(request: Request, asset_type: str | None = Query(default=None, 
     specs = all_factors(asset_type=asset_type)
     status_by_id: dict[str, str] = {}
     archived_by_id: dict[str, bool] = {}
+    description_by_id: dict[str, str] = {}
     # 数据目录不可用时退化为不带 status — 内置因子列表不因此不可用
     with contextlib.suppress(HTTPException):
         disk = {
@@ -43,6 +45,8 @@ def list_factors(request: Request, asset_type: str | None = Query(default=None, 
         }
         status_by_id = {fid: str(d.get("status", "draft")) for fid, d in disk.items()}
         archived_by_id = {fid: d.get("archived") is True for fid, d in disk.items()}
+        # 编辑器保存时回传 description, 避免「只调参数」把原有设计说明清空
+        description_by_id = {fid: str(d.get("description", "")) for fid, d in disk.items()}
     return {
         "factors": [
             {
@@ -60,8 +64,11 @@ def list_factors(request: Request, asset_type: str | None = Query(default=None, 
                 "stability": spec.stability,
                 "status": status_by_id.get(spec.id),
                 "archived": archived_by_id.get(spec.id, False),
+                "description": description_by_id.get(spec.id, ""),
                 "scale_free": spec.scale_free,
                 "dependencies": sorted(factor_dependencies([spec.id])) if spec.inputs else [],
+                "lang": spec.lang,
+                "parameters": dict(getattr(spec, "parameters", ()) or ()),
             }
             for spec in specs
         ]
@@ -71,6 +78,19 @@ def list_factors(request: Request, asset_type: str | None = Query(default=None, 
 class FormulaValidateRequest(BaseModel):
     formula: str = Field(..., min_length=1, max_length=2000)
     lang: str = Field(default="dsl", pattern="^(dsl|python)$")
+    parameters: dict[str, float] = Field(default_factory=dict, max_length=MAX_FACTOR_PARAMETERS)
+
+    def bound_parameters(self) -> dict[str, float]:
+        try:
+            return normalize_parameters(self.parameters)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def compiled(self):
+        params = self.bound_parameters()
+        if self.lang == "python":
+            return compile_python_expression(self.formula, params)
+        return compile_formula(self.formula, parameters=params or None)
 
 
 def _compiled_payload(compiled) -> dict:
@@ -89,9 +109,7 @@ def validate_formula(req: FormulaValidateRequest) -> dict:
     """公式校验: 语法/语义/窗口纪律/依赖推导, 编译期 fail-closed。
 
     lang=dsl → 受限公式; lang=python → T2 表达式级 Python (P3)。"""
-    if req.lang == "python":
-        return _compiled_payload(compile_python_expression(req.formula))
-    return _compiled_payload(compile_formula(req.formula))
+    return _compiled_payload(req.compiled())
 
 
 class FormulaTrialRequest(FormulaValidateRequest):
@@ -116,9 +134,7 @@ def _trial_panel(request: Request, compiled, asset_type: str, days: int) -> pl.D
 @router.post("/trial")
 def trial_formula(req: FormulaTrialRequest, request: Request) -> dict:
     """公式试算: 最近 N 个交易日截面 Rank IC 快照 (复用回测面板与虚拟因子物化路径)。"""
-    compiled = (
-        compile_python_expression(req.formula) if req.lang == "python" else compile_formula(req.formula)
-    )
+    compiled = req.compiled()
     if not compiled.ok:
         raise HTTPException(status_code=400, detail={"errors": [error.to_dict() for error in compiled.errors]})
 
@@ -215,6 +231,8 @@ class CustomFactorCreateRequest(BaseModel):
     label: str = Field(..., min_length=1, max_length=32)
     group: str = Field(default="自定义", max_length=16)
     formula: str = Field(..., min_length=1, max_length=2000)
+    lang: str = Field(default="dsl", pattern="^(dsl|python)$")
+    parameters: dict[str, float] = Field(default_factory=dict, max_length=MAX_FACTOR_PARAMETERS)
     description: str = Field(default="", max_length=500)
     direction: str = Field(default="none", pattern="^(high|low|none)$")
 
@@ -226,6 +244,13 @@ class CompositeFactorCreateRequest(BaseModel):
     members: dict[str, float] = Field(..., min_length=2, max_length=8)
     description: str = Field(default="", max_length=500)
     direction: str = Field(default="none", pattern="^(high|low|none)$")
+
+
+def _bound_parameters(raw) -> dict[str, float]:
+    try:
+        return normalize_parameters(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _data_dir(request: Request):
@@ -258,9 +283,20 @@ def _next_version(data_dir, factor_id: str) -> int:
     return 1
 
 
-def _trial_nonempty(request: Request, formula: str, asset_type: str = "stock") -> None:
+def _trial_nonempty(
+    request: Request,
+    formula: str,
+    *,
+    lang: str = "dsl",
+    parameters: dict[str, float] | None = None,
+    asset_type: str = "stock",
+) -> None:
     """保存前置校验: 公式在最近 40 个交易日有非空输出 (设计 §3.5, fail-closed)。"""
-    compiled = compile_formula(formula)
+    params = _bound_parameters(parameters)
+    compiled = (
+        compile_python_expression(formula, params) if lang == "python"
+        else compile_formula(formula, parameters=params or None)
+    )
     if not compiled.ok:
         raise HTTPException(status_code=400, detail={"errors": [e.to_dict() for e in compiled.errors]})
     panel = _trial_panel(request, compiled, asset_type, 40)
@@ -279,6 +315,7 @@ def create_custom_factor(req: CustomFactorCreateRequest, request: Request) -> di
     """保存自定义公式因子: 编译通过 + 服务端试算非空 (fail-closed)。"""
     data_dir = _data_dir(request)
     factor_id = _resolve_id(req.id, req.label, "uf")
+    params = _bound_parameters(req.parameters)
     definition = {
         "id": factor_id,
         "kind": "custom",
@@ -286,6 +323,8 @@ def create_custom_factor(req: CustomFactorCreateRequest, request: Request) -> di
         "label": req.label,
         "group": req.group,
         "formula": req.formula,
+        "lang": req.lang,
+        "parameters": params,
         "description": req.description,
         "direction": req.direction,
         "status": "draft",
@@ -297,7 +336,7 @@ def create_custom_factor(req: CustomFactorCreateRequest, request: Request) -> di
         store.to_spec(definition)  # 先做 schema/id/编译校验
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    _trial_nonempty(request, req.formula)
+    _trial_nonempty(request, req.formula, lang=req.lang, parameters=params)
     try:
         store.register_definition(definition)
     except ValueError as exc:
@@ -337,6 +376,7 @@ class CustomFactorUpdateRequest(BaseModel):
     label: str = Field(..., min_length=1, max_length=32)
     group: str = Field(default="自定义", max_length=16)
     formula: str = Field(..., min_length=1, max_length=2000)
+    parameters: dict[str, float] = Field(default_factory=dict, max_length=MAX_FACTOR_PARAMETERS)
     description: str = Field(default="", max_length=500)
     direction: str = Field(default="none", pattern="^(high|low|none)$")
 
@@ -357,17 +397,22 @@ def update_custom_factor(factor_id: str, req: CustomFactorUpdateRequest, request
         raise HTTPException(status_code=404, detail=f"自定义因子不存在: {factor_id}")
     if str(target.get("kind", "custom")) != "custom":
         raise HTTPException(status_code=400, detail=f"仅自定义因子支持公式编辑 (kind={target.get('kind')})")
+    lang = str(target.get("lang", "dsl")).strip().lower()
+    params = _bound_parameters(req.parameters)
     formula_changed = str(target.get("formula")) != req.formula
-    if formula_changed:
-        _trial_nonempty(request, req.formula)
+    params_changed = params != _bound_parameters(target.get("parameters"))
+    definition_changed = formula_changed or params_changed
+    if definition_changed:
+        _trial_nonempty(request, req.formula, lang=lang, parameters=params)
     target.update({
         "label": req.label,
         "group": req.group,
         "formula": req.formula,
+        "parameters": params,
         "description": req.description,
         "direction": req.direction,
         "version": int(target.get("version", 1)) + 1,  # 版本提升 → 注册表允许覆盖
-        "status": "draft" if formula_changed else str(target.get("status", "draft")),
+        "status": "draft" if definition_changed else str(target.get("status", "draft")),
         "updated_at": store._now(),
     })
     try:

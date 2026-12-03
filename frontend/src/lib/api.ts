@@ -1632,6 +1632,12 @@ export interface FactorLibraryItem {
   kind: FactorKind
   version: number
   formula: string
+  /** 公式语言: dsl (受限公式) | python (T2 表达式级 Python) */
+  lang: 'dsl' | 'python'
+  /** 公式模板的数值参数 (参数名 → 值); 编辑参数无需改公式源码 */
+  parameters: Record<string, number>
+  /** 设计说明; 内置因子无盘上定义 → 空串 */
+  description: string
   direction: 'high' | 'low' | 'none'
   unit: string
   warmup_bars: number
@@ -4053,13 +4059,19 @@ export const api = {
       `/api/factors${assetType ? `?asset_type=${assetType}` : ''}`,
     ),
 
-  factorValidate: (formula: string) =>
+  factorValidate: (formula: string, options?: { lang?: 'dsl' | 'python'; parameters?: Record<string, number> }) =>
     request<FactorValidateResponse>('/api/factors/validate', {
       method: 'POST',
-      body: JSON.stringify({ formula }),
+      body: JSON.stringify({ formula, ...(options ?? {}) }),
     }),
 
-  factorTrial: (payload: { formula: string; asset_type?: 'stock' | 'etf'; days?: number }) =>
+  factorTrial: (payload: {
+    formula: string
+    asset_type?: 'stock' | 'etf'
+    days?: number
+    lang?: 'dsl' | 'python'
+    parameters?: Record<string, number>
+  }) =>
     request<FactorTrialResponse>('/api/factors/trial', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -4070,6 +4082,8 @@ export const api = {
     label: string
     group?: string
     formula: string
+    lang?: 'dsl' | 'python'
+    parameters?: Record<string, number>
     description?: string
     direction?: 'high' | 'low' | 'none'
   }) =>
@@ -4082,6 +4096,7 @@ export const api = {
     label: string
     group?: string
     formula: string
+    parameters?: Record<string, number>
     description?: string
     direction?: 'high' | 'low' | 'none'
   }) =>

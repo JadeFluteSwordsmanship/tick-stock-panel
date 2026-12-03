@@ -13,6 +13,7 @@ from pathlib import Path
 
 from app.definitions import DefinitionKind, JsonDefinitionStore, register_kind
 from app.factors.dsl import compile_formula
+from app.factors.parameters import normalize_parameters
 from app.factors.py_expr import compile_python_expression
 from app.factors.registry import (
     FactorSpec,
@@ -72,10 +73,12 @@ def to_spec(definition: dict) -> FactorSpec:
         lang = str(definition.get("lang", "dsl")).strip().lower()
         if lang not in ("dsl", "python"):
             raise ValueError(f"未知 lang: {lang} (可选 dsl / python)")
+        params = normalize_parameters(definition.get("parameters"))
+        param_tuple = tuple(sorted(params.items()))
         if lang == "python":
             # T2 表达式级 Python (P3): 依赖由 ctx 构造期登记; 显式 warmup
             # 只允许增大 (推断值是安全下限, 少算会失真)。
-            compiled = compile_python_expression(formula)
+            compiled = compile_python_expression(formula, params)
             if not compiled.ok:
                 first = compiled.errors[0]
                 raise ValueError(f"表达式无效 [{first.code}]: {first.message}")
@@ -94,8 +97,9 @@ def to_spec(definition: dict) -> FactorSpec:
                 warmup_bars=max(declared_warmup, compiled.warmup_bars),
                 direction=str(definition.get("direction", "none")),  # type: ignore[arg-type]
                 stability="stable" if status == "active" else "experimental",
+                parameters=param_tuple,
             )
-        compiled = compile_formula(formula)
+        compiled = compile_formula(formula, parameters=params or None)
         if not compiled.ok:
             first = compiled.errors[0]
             raise ValueError(f"公式无效 [{first.code}]: {first.message}")
@@ -111,6 +115,7 @@ def to_spec(definition: dict) -> FactorSpec:
             warmup_bars=compiled.warmup_bars,
             direction=str(definition.get("direction", "none")),  # type: ignore[arg-type]
             stability="stable" if status == "active" else "experimental",
+            parameters=param_tuple,
         )
 
     if kind != "composite":

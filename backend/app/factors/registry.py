@@ -60,6 +60,9 @@ class FactorSpec:
     # 每个直接输入及沿公式路径额外需要的历史根数。展开后的 dependencies 仅是注册时的快照。
     input_windows: tuple[tuple[str, int], ...] = ()
     declared_warmup: int = 1
+    # 公式模板的数值参数 (有序 (name, value) 对); 编译时绑定, 不拼接源码。
+    # frozen dataclass → 用 tuple 保持可哈希。
+    parameters: tuple[tuple[str, float], ...] = ()
 
     @property
     def inputs(self) -> frozenset[str]:

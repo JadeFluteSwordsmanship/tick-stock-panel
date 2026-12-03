@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import logging
 import textwrap
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -32,6 +33,7 @@ from tivelo_backtest.research.py_expr import (
 )
 
 from app.factors.dsl import DslError
+from app.factors.parameters import normalize_parameters, parameter_cache_key
 
 logger = logging.getLogger(__name__)
 
@@ -92,11 +94,13 @@ class _Ctx:
         return pl.col(name)
 
 
-def _validate_grammar(tree: ast.Module) -> list[DslError]:
+def _validate_grammar(tree: ast.Module, statement_offset: int = 0) -> list[DslError]:
+    """statement_offset = 注入的参数常量赋值条数, 不计入用户语句上限。"""
     errors: list[DslError] = []
-    if len(tree.body) == 0:
+    user_statements = len(tree.body) - statement_offset
+    if user_statements <= 0:
         return [DslError("E201", "表达式为空")]
-    if len(tree.body) > _MAX_STATEMENTS:
+    if user_statements > _MAX_STATEMENTS:
         return [DslError("E202", f"语句数超限 (>{_MAX_STATEMENTS})")]
     assigned: set[str] = set()
     for stmt in tree.body:
@@ -128,18 +132,35 @@ def _validate_grammar(tree: ast.Module) -> list[DslError]:
     return errors
 
 
-def compile_python_expression(source: str) -> CompiledPyExpr:
-    """编译 T2 表达式; 永不抛异常, 失败以 errors 表达 (fail-closed)。"""
+def compile_python_expression(
+    source: str, parameters: Mapping[str, float] | None = None
+) -> CompiledPyExpr:
+    """编译 T2 表达式; 永不抛异常, 失败以 errors 表达 (fail-closed)。
+
+    parameters 为公式模板里的数值参数; 以 ``name = <float>`` 常量赋值语句
+    注入源码前缀, 使语法校验、时序校验、warmup 常量推导与求值共用同一棵树,
+    且不把用户字符串拼接进表达式。
+    """
     if not isinstance(source, str) or not source.strip():
         return CompiledPyExpr(ok=False, errors=[DslError("E201", "表达式为空")], formula_text=source or "")
     if len(source) > _MAX_SOURCE_CHARS:
         return CompiledPyExpr(ok=False, errors=[DslError("E202", f"源码超长 (>{_MAX_SOURCE_CHARS} 字符)")], formula_text=source)
     try:
-        tree = ast.parse(textwrap.dedent(source), mode="exec")
+        params = normalize_parameters(parameters)
+    except ValueError as exc:
+        return CompiledPyExpr(ok=False, errors=[DslError("E216", str(exc))], formula_text=source)
+    # 窗口大小等位置需要 int; 整数值参数写成整数字面量, 其余保持浮点。
+    def literal(value: float) -> str:
+        return repr(int(value)) if float(value).is_integer() else repr(float(value))
+
+    prefix = "".join(f"{name} = {literal(value)}\n" for name, value in params.items())
+    effective = prefix + textwrap.dedent(source)
+    try:
+        tree = ast.parse(effective, mode="exec")
     except SyntaxError as e:
         return CompiledPyExpr(ok=False, errors=[DslError("E201", f"语法错误: {e.msg}")], formula_text=source)
 
-    errors = _validate_grammar(tree)
+    errors = _validate_grammar(tree, statement_offset=len(params))
     if not errors and (message := temporal_error(tree)):
         errors.append(DslError("E215", message))
     if errors:
@@ -159,7 +180,7 @@ def compile_python_expression(source: str) -> CompiledPyExpr:
 
     ctx = _Ctx()
     namespace = {"ctx": ctx, "pl": pl, "__builtins__": {}}
-    padded = f"{textwrap.dedent(source)}\n__t2_result__ = {ast.unparse(result_node)}"
+    padded = f"{effective}\n__t2_result__ = {ast.unparse(result_node)}"
     try:
         exec(compile(padded, "<t2-factor>", "exec"), namespace)  # 文法白名单已过 + 空 builtins
     except Exception as e:  # noqa: BLE001 — 用户表达式求值失败统一转为编译错误
@@ -188,12 +209,19 @@ def compile_python_expression(source: str) -> CompiledPyExpr:
 
 
 @lru_cache(maxsize=256)
-def _compile_cached(source: str, revision: int) -> CompiledPyExpr:
-    return compile_python_expression(source)
+def _compile_cached(
+    source: str, parameters: tuple[tuple[str, float], ...], revision: int
+) -> CompiledPyExpr:
+    return compile_python_expression(source, dict(parameters))
 
 
-def compile_python_expression_cached(source: str) -> CompiledPyExpr:
+def compile_python_expression_cached(
+    source: str, parameters: Mapping[str, float] | None = None
+) -> CompiledPyExpr:
     from app.factors.registry import registry_cache_revision
 
     revision = registry_cache_revision()
-    return compile_python_expression(source) if revision is None else _compile_cached(source, revision)
+    key = parameter_cache_key(parameters)
+    if revision is None:
+        return compile_python_expression(source, dict(key))
+    return _compile_cached(source, key, revision)

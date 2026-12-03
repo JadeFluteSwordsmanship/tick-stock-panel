@@ -294,6 +294,7 @@ def _materialize_scoring_layer(frame: pl.DataFrame, names: Collection[str]) -> p
     # 缓存故障一律回退现算, 不影响正确性。
     from app.factors.dsl import FACTOR_COLUMN, compile_formula_cached
     from app.factors.materialize_cache import cache_key, get_cached, put_cached
+    from app.factors.parameters import parameter_cache_key
     from app.factors.py_expr import compile_python_expression_cached
 
     # 两段式: 命中列一次批量附着 (成本与因子数无关 — 每列一次 with_columns
@@ -305,16 +306,21 @@ def _materialize_scoring_layer(frame: pl.DataFrame, names: Collection[str]) -> p
         if spec is None or spec.kind != "custom" or name in frame.columns:
             continue
         lang = getattr(spec, "lang", "dsl")
+        params = dict(getattr(spec, "parameters", ()) or ())
         if lang == "python":
-            compiled = compile_python_expression_cached(spec.formula_text)
+            compiled = compile_python_expression_cached(spec.formula_text, params)
         else:
-            compiled = compile_formula_cached(spec.formula_text)
+            compiled = compile_formula_cached(spec.formula_text, params)
         if not getattr(compiled, "ok", True):
             continue
         if compiled.frame_transform is None:
             continue
+        # 参数必须进入缓存键: 同版本下直接改 JSON 参数 / 热更新注册表时,
+        # 公式文本不变但输出会变, 复用旧缓存会静默给出过期因子值。
+        param_token = repr(parameter_cache_key(params)) if params else ""
+        formula_identity = factor_cache_formula(spec.formula_text + param_token, lang)
         key = cache_key(
-            str(name), factor_cache_formula(spec.formula_text, lang), spec.version, frame,
+            str(name), formula_identity, spec.version, frame,
             spec.inputs | ({"symbol", "date"} & set(frame.columns)),
         )
         if key is not None:
