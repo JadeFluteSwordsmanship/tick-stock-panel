@@ -39,12 +39,16 @@ export function FactorComposite() {
     onError: (error: Error) => toast(`保存失败 · ${error.message}`, 'error'),
   })
 
+  // 后端 composite 成员允许任何已注册因子 (store.to_spec 用 get_factor 校验),
+  // 自定义因子/custom 因子必须可选, 否则「研究线→组合」链路被前端硬切断。
+  // 归档因子只影响可见性, 不再作为新组合的候选; 复合因子暂不开放嵌套。
   const candidates = useMemo(() => {
     const keyword = query.trim().toLowerCase()
     return (lib.data?.factors ?? []).filter(item =>
-      item.kind === 'base' || item.kind === 'virtual'
+      (item.kind === 'base' || item.kind === 'virtual' || item.kind === 'custom')
+      && !item.archived
     ).filter(item =>
-      !keyword || `${item.id} ${item.label}`.toLowerCase().includes(keyword)
+      !keyword || `${item.id} ${item.label} ${item.group}`.toLowerCase().includes(keyword)
     )
   }, [lib.data, query])
 
@@ -100,6 +104,11 @@ export function FactorComposite() {
                 <span className="min-w-0 flex-1 truncate">
                   {item.label}
                   <span className="ml-1 font-mono text-[9px] text-muted">{item.id}</span>
+                  {item.kind === 'custom' && (
+                    <span className="ml-1 rounded border border-accent/30 px-1 py-px text-[9px] text-accent/80">
+                      自定义{item.status === 'draft' ? ' · 草稿' : ''}
+                    </span>
+                  )}
                 </span>
                 {selected && <span aria-hidden>✓</span>}
               </button>
@@ -115,7 +124,7 @@ export function FactorComposite() {
         <div className="flex items-center gap-2">
           <Combine className="h-4 w-4 text-accent" />
           <span className="text-sm font-medium text-foreground">组合因子构建器</span>
-          <span className="text-[10px] text-muted">值 = Σ 权重 × 截面 z 分(成员)；注册后策略评分可选</span>
+          <span className="text-[10px] text-muted">值 = Σ 权重 × 截面 z 分(成员)；内置 / 自定义因子均可加入；注册后策略评分与「发现」页可用</span>
         </div>
 
         {memberList.length === 0 ? (
@@ -181,9 +190,15 @@ export function FactorComposite() {
                 {save.isPending ? '保存中…' : '注册复合因子'}
               </button>
             </div>
-            <div className="text-[10px] leading-relaxed text-muted">
-              注册后复合因子进入注册表（因子库可见）；在策略编辑的评分配置中直接引用即可完成研究线→交易线接入。
-              「发现」页可像普通因子一样检验组合。ICIR 自动权重模式将随 metrics 历史数据积累后开放。
+            <div className="space-y-1 text-[10px] leading-relaxed text-muted">
+              <div>
+                注册后复合因子进入注册表（因子库可见）；在策略编辑的评分配置中直接引用即可完成研究线→交易线接入，
+                「发现」页可像普通因子一样检验组合。ICIR 自动权重模式将随 metrics 历史数据积累后开放。
+              </div>
+              <div>
+                注意：这里是<strong className="font-medium text-secondary">规则的线性加权</strong>（权重由你手动或均等指定），
+                权重不是用未来收益拟合出来的。草稿态自定义因子可加入，但建议先在「发现」页完成检验再用于策略。
+              </div>
             </div>
           </>
         )}
