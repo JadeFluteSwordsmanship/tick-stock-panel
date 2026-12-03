@@ -24,6 +24,7 @@ from app.api import (
     events,
     ext_data,
     ext_pages,
+    factor_synthesis,
     factors,
     financials,
     guardian,
@@ -725,6 +726,7 @@ app.include_router(watchlist.router)
 app.include_router(screener.router)
 app.include_router(backtest.router)
 app.include_router(factors.router)
+app.include_router(factor_synthesis.router)
 app.include_router(definitions.router)
 app.include_router(mining.router)
 app.include_router(guardian.router)

@@ -29,6 +29,10 @@ dependencies = [
     "numba>=0.65.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "fastexcel>=0.10",            # Polars 读取 xlsx/xls
     "pypinyin>=0.50",             # 股票名拼音首字母搜索 (同花顺式 payh → 平安银行)
+    # 因子合成研究 (ML 拟合未来收益 → 单因子): Ridge + 直方图梯度提升。
+    # 只用 scikit-learn 自带实现, 不引入 lightgbm —— 其 macOS wheel 依赖
+    # 系统 libomp, 无 brew 环境直接 import 失败。仅离线训练/推理使用。
+    "scikit-learn>=1.4,<2",
     # TickFlow 官方 SDK
     "tickflow[all]>=0.1.23",
     # TdxQuant 内置数据源插件的原生 TCP 客户端 (wheel 自带跨平台库, 无需系统依赖)

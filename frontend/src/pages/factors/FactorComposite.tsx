@@ -10,7 +10,7 @@ const MAX_MEMBERS = 8
 
 type WeightMode = 'manual' | 'equal'
 
-export function FactorComposite() {
+export function FactorComposite({ onOpenSynthesis }: { onOpenSynthesis?: () => void }) {
   const [query, setQuery] = useState('')
   const [members, setMembers] = useState<Record<string, number>>({})
   const [mode, setMode] = useState<WeightMode>('equal')
@@ -199,6 +199,14 @@ export function FactorComposite() {
                 注意：这里是<strong className="font-medium text-secondary">规则的线性加权</strong>（权重由你手动或均等指定），
                 权重不是用未来收益拟合出来的。草稿态自定义因子可加入，但建议先在「发现」页完成检验再用于策略。
               </div>
+              {onOpenSynthesis && (
+                <div>
+                  想让模型从未来收益里学权重、并拿样本外 IC 检验？
+                  <button type="button" onClick={onOpenSynthesis} className="ml-1 text-accent hover:underline">
+                    去「合成研究」（Ridge / Boosting）→
+                  </button>
+                </div>
+              )}
             </div>
           </>
         )}

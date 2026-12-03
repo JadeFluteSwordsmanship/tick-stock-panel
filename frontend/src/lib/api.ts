@@ -1622,7 +1622,7 @@ export interface FactorColumn {
 }
 
 // ===== Factor Library (注册表, P1) =====
-export type FactorKind = 'base' | 'virtual' | 'composite' | 'custom'
+export type FactorKind = 'base' | 'virtual' | 'composite' | 'custom' | 'synthesis'
 export type FactorStability = 'stable' | 'experimental' | 'deprecated'
 
 export interface FactorLibraryItem {
@@ -1650,6 +1650,84 @@ export interface FactorLibraryItem {
   archived: boolean
   scale_free: boolean
   dependencies: string[]
+}
+
+// ===== Factor synthesis (ML 合成研究) =====
+export interface SynthesisMetrics {
+  ic_mean: number
+  ic_std: number
+  ir: number
+  ic_win_rate: number
+  n_dates: number
+}
+
+export interface SynthesisRunMetrics {
+  synthesis: SynthesisMetrics
+  baseline: SynthesisMetrics
+  n_folds: number
+  n_oos_rows: number
+  ic_lift: number
+}
+
+export interface SynthesisFold {
+  index: number
+  train_start: string
+  train_end: string
+  oos_start: string
+  oos_end: string
+  model_file: string
+  train_rows: number
+  oos_rows: number
+  ic_mean: number | null
+  baseline_ic_mean: number | null
+}
+
+export interface SynthesisRunSummary {
+  id: string
+  label: string
+  model: 'ridge' | 'boosting'
+  model_impl: string
+  members: string[]
+  version: number
+  created_at: string
+  date_range: { start: string; end: string }
+  metrics: SynthesisRunMetrics
+  n_folds: number
+  /** 本机 fold 模型文件是否齐全; 跨机器迁移后可能为 0 (需重新运行合成) */
+  models_available: number
+  models_total: number
+  registered?: { id: string; version: number; ok: boolean }
+}
+
+export interface SynthesisRunDetail extends SynthesisRunSummary {
+  config: Record<string, unknown>
+  folds: SynthesisFold[]
+}
+
+export interface SynthesisJob {
+  id: string
+  status: 'queued' | 'loading' | 'training' | 'done' | 'error' | 'not_found'
+  progress: number
+  message: string
+  result: SynthesisRunSummary | null
+  error: string | null
+}
+
+export interface SynthesisRunPayload {
+  id?: string
+  label: string
+  members: string[]
+  model: 'ridge' | 'boosting'
+  holding_days: number
+  train_window: number
+  oos_window: number
+  embargo: number
+  ridge_alpha: number
+  lgbm_trees: number
+  lgbm_leaves: number
+  lgbm_lr: number
+  expanding: boolean
+  lookback_days: number
 }
 
 export interface FactorDslError {
@@ -4117,6 +4195,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  factorSynthesisRun: (payload: SynthesisRunPayload) =>
+    request<{ job_id: string; status: string }>('/api/factor-synthesis/run', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  factorSynthesisJob: (jobId: string) =>
+    request<SynthesisJob>(`/api/factor-synthesis/jobs/${encodeURIComponent(jobId)}`, { quiet: true }),
+  factorSynthesisRuns: () =>
+    request<{ runs: SynthesisRunSummary[] }>('/api/factor-synthesis/runs', { quiet: true }),
+  factorSynthesisRunDetail: (factorId: string) =>
+    request<SynthesisRunDetail>(`/api/factor-synthesis/runs/${encodeURIComponent(factorId)}`, { quiet: true }),
+  factorSynthesisDelete: (factorId: string, force = false) =>
+    request<{ ok: boolean; id: string; removed_references?: string[] }>(
+      `/api/factor-synthesis/runs/${encodeURIComponent(factorId)}${force ? '?force=true' : ''}`,
+      { method: 'DELETE' },
+    ),
 
   factorDelete: (factorId: string, force = false) =>
     request<{ ok: boolean; id: string; removed_references?: string[] }>(

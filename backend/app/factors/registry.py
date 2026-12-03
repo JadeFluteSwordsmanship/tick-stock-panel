@@ -20,7 +20,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Literal
 
-Kind = Literal["base", "virtual", "composite", "custom"]
+Kind = Literal["base", "virtual", "composite", "custom", "synthesis"]
 Direction = Literal["high", "low", "none"]
 Unit = Literal["ratio", "pct", "score", "count", "days", "currency", "none"]
 PitSource = Literal["financial_announce", "share_capital_announce", "none"]

@@ -296,6 +296,20 @@ def _materialize_scoring_layer(frame: pl.DataFrame, names: Collection[str]) -> p
     from app.factors.materialize_cache import cache_key, get_cached, put_cached
     from app.factors.parameters import parameter_cache_key
     from app.factors.py_expr import compile_python_expression_cached
+    from app.services.factor_synthesis import materialize_synthesis_factor
+
+    # ML 合成因子: 按 fold 的 OOS 区间路由当时生效的模型推理, 不在任何 OOS
+    # 区间的行留 null。必须先于 DSL/组合表达式物化 (成员列已由分层依赖保证)。
+    synthesis_columns: list[pl.Series] = []
+    for name in names:
+        spec_syn = _registry_get_factor(str(name))
+        if spec_syn is None or spec_syn.kind != "synthesis" or name in frame.columns:
+            continue
+        series = materialize_synthesis_factor(frame, spec_syn)
+        if series is not None:
+            synthesis_columns.append(series)
+    if synthesis_columns:
+        frame = frame.with_columns(synthesis_columns)
 
     # 两段式: 命中列一次批量附着 (成本与因子数无关 — 每列一次 with_columns
     # 会随 K 线性拷贝帧); 未命中的逐个现算 (帧变换有依赖顺序)。

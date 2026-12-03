@@ -13,11 +13,12 @@ import { ResourceTransferButton } from '@/components/ResourceTransferDialog'
 import { FactorDiscovery } from './backtest/FactorDiscovery'
 import { FactorComposite } from './factors/FactorComposite'
 import { FactorEditor } from './factors/FactorEditor'
+import { FactorSynthesis } from './factors/FactorSynthesis'
 import { FactorLibrary } from './factors/FactorLibrary'
 import { ResearchCandidatesDialog } from './backtest/ResearchCandidatesDialog'
 
 type Tab = 'discover' | 'create' | 'library'
-type CreateMode = 'editor' | 'composite'
+type CreateMode = 'editor' | 'composite' | 'synthesis'
 
 const TABS: Record<Tab, { title: string; icon: typeof Search; subtitle: string }> = {
   discover: { title: '发现', icon: Search, subtitle: '批量检验与挖掘: 哪些特征历史上与涨跌相关' },
@@ -31,12 +32,14 @@ const LEGACY_TABS: Record<string, { tab: Tab; view?: string; mode?: CreateMode }
   mining: { tab: 'discover', view: 'mining' },
   editor: { tab: 'create', mode: 'editor' },
   composite: { tab: 'create', mode: 'composite' },
+  synthesis: { tab: 'create', mode: 'synthesis' },
   library: { tab: 'library' },
 }
 
 const CREATE_MODES: { id: CreateMode; label: string }[] = [
   { id: 'editor', label: '公式编辑器' },
   { id: 'composite', label: '因子组合' },
+  { id: 'synthesis', label: '合成研究' },
 ]
 
 export function Factors() {
@@ -52,7 +55,9 @@ export function Factors() {
   const requestedView = searchParams.get('view') ?? legacy?.view
   const discoverView = requestedView === 'single' || requestedView === 'mining' ? requestedView : 'batch'
   const requestedMode = (searchParams.get('mode') ?? legacy?.mode) as CreateMode | null
-  const createMode: CreateMode = requestedMode === 'composite' ? 'composite' : 'editor'
+  const createMode: CreateMode = requestedMode === 'composite' || requestedMode === 'synthesis'
+    ? requestedMode
+    : 'editor'
   const focusFactor = activeTab === 'discover' ? searchParams.get('focus') ?? '' : ''
   const editId = searchParams.get('edit') ?? ''
 
@@ -152,9 +157,17 @@ export function Factors() {
               )}
             </div>
             <div className="min-h-0 flex-1">
-              {createMode === 'editor'
-                ? <FactorEditor key={editId} editId={editId} />
-                : <FactorComposite />}
+              {createMode === 'editor' && <FactorEditor key={editId} editId={editId} />}
+              {createMode === 'composite' && (
+                <FactorComposite onOpenSynthesis={() => patchParams({ mode: 'synthesis', focus: null, edit: null })} />
+              )}
+              {createMode === 'synthesis' && (
+                <FactorSynthesis
+                  onInspect={factorId => patchParams({
+                    tab: 'discover', view: 'batch', focus: factorId, edit: null, mode: null,
+                  })}
+                />
+              )}
             </div>
           </div>
         )}

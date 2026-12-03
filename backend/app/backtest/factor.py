@@ -720,7 +720,7 @@ class FactorBacktestService:
         # 其底层依赖 (如 change_pct/ma20) 先经内置补算路径物化, 再做 DSL/组合物化。
         registry_names = {
             name for name in ordered
-            if (spec := get_factor(name)) is not None and spec.kind in ("custom", "composite")
+            if (spec := get_factor(name)) is not None and spec.kind in ("custom", "composite", "synthesis")
         }
         factor_cols = set(ordered) - registry_names - set(panel.columns)
 

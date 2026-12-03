@@ -15,6 +15,7 @@ const KIND_META: Record<FactorLibraryItem['kind'], { label: string; cls: string 
   virtual: { label: '虚拟', cls: 'bg-accent/10 text-accent' },
   composite: { label: '复合', cls: 'bg-bull/10 text-bull' },
   custom: { label: '自定义', cls: 'bg-amber-400/10 text-amber-500' },
+  synthesis: { label: 'ML 合成', cls: 'bg-accent/10 text-accent' },
 }
 
 /** 生命周期状态 (仅自定义/复合因子有): 表格状态列、筛选与详情弹窗共用。 */
@@ -109,6 +110,7 @@ export function FactorLibrary({ onInspect, onEdit }: { onInspect: (factorId: str
           <option value="virtual">虚拟</option>
           <option value="composite">复合</option>
           <option value="custom">自定义</option>
+          <option value="synthesis">ML 合成</option>
         </select>
         <select value={group} onChange={event => setGroup(event.target.value)} className={`${INPUT_CLS} w-28`} aria-label="因子分组">
           <option value="all">全部分组</option>
@@ -167,8 +169,8 @@ export function FactorLibrary({ onInspect, onEdit }: { onInspect: (factorId: str
                       onInspect={onInspect}
                       onEdit={onEdit}
                       onSetArchived={
-                        // 归档只对盘上定义 (自定义/复合) 有意义; 内置因子无 archived 状态
-                        (item.kind === 'custom' || item.kind === 'composite') && !setArchived.isPending
+                        // 归档只对盘上定义 (自定义/复合/ML 合成) 有意义; 内置因子无 archived 状态
+                        (item.kind === 'custom' || item.kind === 'composite' || item.kind === 'synthesis') && !setArchived.isPending
                           ? next => setArchived.mutate({ id: item.id, archived: next })
                           : undefined
                       }
@@ -298,13 +300,17 @@ function FactorDetailModal({
     },
     onError: (error: Error) => toast(`操作失败 · ${error.message}`, 'error'),
   })
-  const isDynamic = item.kind === 'custom' || item.kind === 'composite'
+  const isDynamic = item.kind === 'custom' || item.kind === 'composite' || item.kind === 'synthesis'
   const [groupDraft, setGroupDraft] = useState(item.group)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [blockedRefs, setBlockedRefs] = useState<string[] | null>(null)
   const [generateOpen, setGenerateOpen] = useState(false)
   const removeFactor = useMutation({
-    mutationFn: (force: boolean) => api.factorDelete(item.id, force),
+    // 合成因子必须走合成研究的删除端点: 同时清理 fold 模型与 bundle,
+    // 只用 factorDelete 会留下孤儿模型, 且历史记录仍显示已不存在的因子。
+    mutationFn: (force: boolean) => item.kind === 'synthesis'
+      ? api.factorSynthesisDelete(item.id, force)
+      : api.factorDelete(item.id, force),
     onSuccess: data => {
       const refs = data.removed_references ?? []
       toast(
@@ -314,6 +320,9 @@ function FactorDetailModal({
         'success',
       )
       void queryClient.invalidateQueries({ queryKey: ['factors-library'] })
+      if (item.kind === 'synthesis') {
+        void queryClient.invalidateQueries({ queryKey: ['factor-synthesis-runs'] })
+      }
       onClose()
     },
     onError: (error: Error) => {
@@ -349,6 +358,9 @@ function FactorDetailModal({
     ['适用资产', item.asset_types.join(' / ')],
     ['跨标的可比', item.scale_free ? '是（可直接截面排序）' : '否（原值受价格尺度影响）'],
     ['依赖列', item.dependencies.length > 0 ? item.dependencies.join(', ') : '已物化列'],
+    ...(item.kind === 'synthesis'
+      ? [['模型', 'fold 模型保存在本机 data/user_data/factor_synthesis/models，不随私有数据仓库同步；换机器后需重新运行合成'] as [string, string]]
+      : []),
   ]
   return (
     <Modal
@@ -396,7 +408,7 @@ function FactorDetailModal({
           <div className="mt-4 rounded-btn border border-border bg-base/40 p-3">
             <div className="text-[11px] font-medium text-secondary">管理</div>
             <div className="mt-2 flex items-center gap-1.5">
-              <span className="w-10 shrink-0 text-[11px] text-muted" title="仅自定义/复合因子可改; 内置因子分组固定">分组</span>
+              <span className="w-10 shrink-0 text-[11px] text-muted" title="仅盘上定义 (自定义/复合/ML 合成) 可改; 内置因子分组固定">分组</span>
               <input
                 type="text"
                 value={groupDraft}
@@ -499,7 +511,7 @@ function FactorDetailModal({
               type="button"
               onClick={() => setConfirmDelete(true)}
               className="inline-flex shrink-0 items-center gap-1 rounded-btn border border-danger/40 px-2.5 py-1.5 text-[11px] font-medium text-danger transition-colors hover:bg-danger/10"
-              title="删除该自定义/复合因子; 被策略或复合因子引用时需强制删除"
+              title="删除该盘上定义 (合成因子会一并清理 fold 模型); 被策略或复合因子引用时需强制删除"
             >
               <Trash2 className="h-3 w-3" />
               删除

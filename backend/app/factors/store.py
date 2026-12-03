@@ -61,7 +61,7 @@ def to_spec(definition: dict) -> FactorSpec:
     label = str(definition.get("label", "")).strip()
     if not label:
         raise ValueError("label 不能为空")
-    pattern = COMPOSITE_ID_PATTERN if kind == "composite" else CUSTOM_ID_PATTERN
+    pattern = COMPOSITE_ID_PATTERN if kind in ("composite", "synthesis") else CUSTOM_ID_PATTERN
     if not pattern.match(factor_id):
         raise ValueError(f"id 必须匹配 {pattern.pattern}")
     status = str(definition.get("status", "draft"))
@@ -116,6 +116,42 @@ def to_spec(definition: dict) -> FactorSpec:
             direction=str(definition.get("direction", "none")),  # type: ignore[arg-type]
             stability="stable" if status == "active" else "experimental",
             parameters=param_tuple,
+        )
+
+    if kind == "synthesis":
+        # ML 合成因子: 值由 factor_synthesis 服务按 fold 模型推理产出, 注册表
+        # 只保存成员依赖与元数据。模型文件缺失时物化输出 null (fail-closed)。
+        from app.factors.dsl import BASE_COLUMNS
+        from app.services.factor_synthesis import MODEL_TYPES
+
+        raw = definition.get("members")
+        if not isinstance(raw, (list, tuple)) or not (
+            2 <= len(raw) <= MAX_COMPOSITE_MEMBERS
+        ):
+            raise ValueError(f"synthesis 成员必须是 {2}~{MAX_COMPOSITE_MEMBERS} 个")
+        members = [str(item) for item in raw]
+        if len(set(members)) != len(members):
+            raise ValueError("synthesis 成员不能重复")
+        model = str(definition.get("model", "ridge"))
+        if model not in MODEL_TYPES:
+            raise ValueError(f"未知合成模型: {model}")
+        for member_id in members:
+            if member_id == factor_id:
+                raise ValueError("synthesis 不能引用自身")
+            if get_factor(member_id) is None and member_id not in BASE_COLUMNS:
+                raise ValueError(f"未知成员因子: {member_id}")
+        return FactorSpec(
+            id=factor_id,
+            label=label,
+            group=str(definition.get("group", "合成")),
+            formula_text=f"{model}(" + " + ".join(members) + ")",
+            kind="synthesis",
+            version=int(definition.get("version", 1)),
+            dependencies=factor_dependencies(members),
+            warmup_bars=factor_warmup_bars(members),
+            direction=str(definition.get("direction", "none")),  # type: ignore[arg-type]
+            components=tuple((member_id, 1.0) for member_id in members),
+            stability="stable" if status == "active" else "experimental",
         )
 
     if kind != "composite":
