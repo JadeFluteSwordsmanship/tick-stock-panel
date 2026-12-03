@@ -87,7 +87,8 @@ def test_factors_trial_uses_beijing_today(monkeypatch) -> None:
             return pl.DataFrame({col: [1.0] for col in columns})
 
     monkeypatch.setattr(factors_api, "cn_today", lambda: BJ)
-    monkeypatch.setattr(factors_api, "compile_formula", lambda f: SimpleNamespace(
+    # req.compiled() 会带 parameters/lang 关键字 (因子参数化后), 桩必须兼容。
+    monkeypatch.setattr(factors_api, "compile_formula", lambda f, **_kwargs: SimpleNamespace(
         ok=True, warmup_bars=5, dependencies=[], referenced_factors=[], frame_transform=lambda p: p
     ))
     monkeypatch.setattr("app.api.backtest._get_engine", lambda r: DummyEngine())
