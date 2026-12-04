@@ -108,6 +108,34 @@ def test_composite_materializes_custom_members_before_combining():
     assert np.allclose(actual["cf_parent"].to_numpy(), expected.to_numpy())
 
 
+def test_composite_zscore_is_not_poisoned_by_one_inf():
+    """单个 inf 曾让 std().over("date") 把整列 std 变 NaN, 组合因子全空。
+
+    回归: 非有限值先转 null, 只让受影响行缺失, 其余交易日仍可正常打分。
+    """
+    register_definition(
+        {
+            "id": "cf_inf_guard",
+            "label": "inf 防护",
+            "kind": "composite",
+            "members": {"turnover_rate": 1.0, "high": 1.0},
+        }
+    )
+    raw = _panel(5)
+    first_date = raw["date"].min()
+    raw = raw.with_columns(
+        pl.when((pl.col("symbol") == "A") & (pl.col("date") == first_date))
+        .then(float("inf"))
+        .otherwise(pl.col("turnover_rate"))
+        .alias("turnover_rate")
+    )
+    values = FactorBacktestService._compute_missing_factors(
+        raw, {"cf_inf_guard"}
+    )["cf_inf_guard"].to_numpy().astype(float)
+    assert np.isfinite(values).sum() > 0
+    assert np.isnan(values).sum() < values.size
+
+
 @pytest.mark.parametrize("compact", [False, True])
 def test_long_window_loads_actual_trading_history_before_formal_start(tmp_path, compact):
     raw = _panel()

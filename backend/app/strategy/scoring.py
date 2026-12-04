@@ -80,9 +80,13 @@ def _composite_value_expr(available: set[str], name: str) -> pl.Expr | None:
         )
         if member_expr is None:
             return None
-        mean = member_expr.mean().over("date")
-        std = member_expr.std().over("date")
-        piece = pl.when(std > 0).then((member_expr - mean) / std).otherwise(None) * weight
+        # 单个 inf 会让 .std().over("date") 在整个列上传播 NaN (Polars 1.44),
+        # 使组合因子整列变空 —— 必须先剔除非有限值, 再按交易日做截面标准化。
+        # 缺失成员仍按 null 传播, 不偷偷当作 0 分, 避免伪造因子值。
+        clean = pl.when(member_expr.is_finite()).then(member_expr).otherwise(None)
+        mean = clean.mean().over("date")
+        std = clean.std().over("date")
+        piece = pl.when(std > 0).then((clean - mean) / std).otherwise(None) * weight
         total = piece if total is None else total + piece
     return total
 
