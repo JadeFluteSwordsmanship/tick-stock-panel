@@ -49,6 +49,8 @@ import type { EntryFilters, ExtensionEntryCondition, MarketFilterSource } from '
 import { EntryFilterSettings } from './components/EntryFilterSettings'
 import { BacktestEvidencePanel } from './components/BacktestEvidencePanel'
 import { buildDailyNavItems, buildTradeKeyMap, buildTradesNavItems, type TradeNavItem } from './tradeNav'
+import { TradeDiagnostics } from './components/TradeDiagnostics'
+import { sortTrades, TRADE_SORT_OPTIONS, type TradeSortMode } from './components/diagnosticsCalc'
 
 const formatDate = (date: Date) => date.toISOString().slice(0, 10)
 const monthsAgo = (months: number) => {
@@ -1126,7 +1128,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
     onLoadConsumed?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在切换候选时执行一次性回填
   }, [loadCandidate])
-  const [resultTab, setResultTab] = useState<'daily' | 'trades' | 'picks' | 'attribution'>('daily')
+  const [resultTab, setResultTab] = useState<'daily' | 'trades' | 'diagnostics' | 'picks' | 'attribution'>('daily')
   // 因子归因表的 id → 中文标签 (字段视图 + 因子库合并, 自定义因子也在库内)
   const factorMetaQ = useQuery({ queryKey: QK.factorColumns, queryFn: api.factorColumns, staleTime: 300_000 })
   const factorLibQ = useQuery({ queryKey: QK.factorLibrary('all'), queryFn: () => api.factorLibrary(), staleTime: 60_000 })
@@ -1139,6 +1141,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
   const [dailyPage, setDailyPage] = useState(0)
   const [tradePage, setTradePage] = useState(0)
   const [tradePageSize, setTradePageSize] = useState(10)
+  const [tradeSortMode, setTradeSortMode] = useState<TradeSortMode>('exit_desc')
   /** 回测K线覆盖层: 单笔交易回放 / 标的全区间回放, 由 union 保证至多开一个 */
   const [chartOverlay, setChartOverlay] = useState<
     | { kind: 'trade'; trade: StrategyBacktestTrade; source: TradeNavSource }
@@ -1553,13 +1556,10 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
     : 'text-muted hover:bg-elevated/70 hover:text-secondary'
   }`
 
-  const sortedTrades = useMemo(() => {
-    return [...(result?.trades ?? [])].sort((a, b) => {
-      const exitCmp = String(b.exit_date).localeCompare(String(a.exit_date))
-      if (exitCmp !== 0) return exitCmp
-      return String(b.entry_date).localeCompare(String(a.entry_date))
-    })
-  }, [result?.trades])
+  const sortedTrades = useMemo(
+    () => sortTrades(result?.trades ?? [], tradeSortMode),
+    [result?.trades, tradeSortMode],
+  )
 
   const dailyTradeRows = useMemo<DailyTradeRow[]>(() => {
     const rows = new Map<string, Omit<DailyTradeRow, 'cumulativePnl'>>()
@@ -2830,11 +2830,11 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
               </div>
             )}
 
-            {/* Tab: 按日期 / 交易明细 / 策略分析 / 因子归因 */}
+            {/* Tab: 按日期 / 交易明细 / 亏损诊断 / 策略分析 / 因子归因 */}
             {(result.trades.length > 0 || result.per_symbol_stats.length > 0 || (result.factor_attribution?.factors.length ?? 0) > 0) && (
               <div className="rounded-card border border-border overflow-hidden">
                 <div className="flex items-center gap-1 border-b border-border px-4 pt-2">
-                  {(['daily', 'trades', 'picks', 'attribution'] as const).map(t => {
+                  {(['daily', 'trades', 'diagnostics', 'picks', 'attribution'] as const).map(t => {
                     const attributionCount = result.factor_attribution?.factors.length ?? 0
                     if (t === 'attribution' && attributionCount === 0) return null
                     return (
@@ -2851,6 +2851,8 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
                           ? `每日交易 (${dailyTradeRows.length})`
                           : t === 'trades'
                           ? `交易明细 (${sortedTrades.length})`
+                          : t === 'diagnostics'
+                          ? '亏损诊断'
                           : t === 'picks'
                           ? `策略分析 (${result.per_symbol_stats.length})`
                           : `因子归因 (${attributionCount})`}
@@ -2946,6 +2948,18 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
                 )}
 
                 {resultTab === 'trades' && (
+                  <div>
+                  <div className="flex items-center justify-between gap-2 border-b border-border/50 px-4 py-2">
+                    <span className="text-[11px] text-muted">按盈亏排序可直接定位拖累最大的成交</span>
+                    <label className="flex items-center gap-1.5 text-[11px] text-secondary">
+                      排序
+                      <select value={tradeSortMode}
+                        onChange={e => { setTradeSortMode(e.target.value as TradeSortMode); setTradePage(0) }}
+                        className="rounded-btn border border-border bg-surface px-2 py-1 text-xs text-secondary focus:outline-none focus:border-accent">
+                        {TRADE_SORT_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                      </select>
+                    </label>
+                  </div>
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[960px] text-sm text-foreground">
                       <thead className="bg-elevated">
@@ -3054,6 +3068,12 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
                       </div>
                     )}
                   </div>
+                  </div>
+                )}
+
+                {resultTab === 'diagnostics' && (
+                  <TradeDiagnostics trades={result.trades}
+                    onTradeClick={t => setChartOverlay({ kind: 'trade', trade: t, source: 'trades' })} />
                 )}
 
                 {resultTab === 'picks' && (

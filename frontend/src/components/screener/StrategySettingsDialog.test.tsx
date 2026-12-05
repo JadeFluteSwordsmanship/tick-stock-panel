@@ -11,6 +11,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { StrategySettingsDialog } from './StrategySettingsDialog'
+import { api } from '@/lib/api'
 import type { StrategyDetail } from '@/lib/api'
 
 const mocks = vi.hoisted(() => ({
@@ -288,6 +289,20 @@ it('the last overlay condition is deletable back to 不叠加', async () => {
   await act(async () => { findButton('保存设置').click() })
   const [, payload] = mocks.saveConfig.mock.calls[0]
   expect(payload.overlay_filter).toEqual([])
+})
+
+it('查看源码以只读方式展示策略 Python 文件', async () => {
+  vi.mocked(api.strategyGetSource).mockResolvedValueOnce({
+    code: 'META = {"id": "test_strategy"}\nMAX_HOLD_DAYS = 3\n', source: 'custom',
+  })
+  await render()
+  await act(async () => { findButton('查看源码').click() })
+  expect(api.strategyGetSource).toHaveBeenCalledWith('test_strategy')
+  expect(container.textContent).toContain('MAX_HOLD_DAYS = 3')
+  expect(container.textContent).toContain('只读查看')
+  expect(container.textContent).toContain('data/strategies/custom/test_strategy.py')
+  // 只读: 不能出现可编辑的代码输入
+  expect(container.querySelector('textarea')).toBeNull()
 })
 
 it('composite strategy only exposes the children section', async () => {

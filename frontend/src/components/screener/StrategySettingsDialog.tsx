@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, memo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useQuery } from '@tanstack/react-query'
-import { X, Settings2, RotateCcw, Save, Filter, Star, TrendingUp, Sparkles, Layers, Plus, Trash2, SlidersHorizontal } from 'lucide-react'
+import { X, Settings2, RotateCcw, Save, Filter, Star, TrendingUp, Sparkles, Layers, Plus, Trash2, SlidersHorizontal, Code2, Copy, Loader2 } from 'lucide-react'
 import { api, type StrategyDetail, type StrategyParamDef, type CompositeChildInfo, type ScoringDirection, type CustomSignalCondition } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { selectableStrategies, strategyOptionLabel } from '@/lib/strategyLibrary'
@@ -332,6 +332,13 @@ export function StrategySettingsDialog({ strategyId, onClose, onSaved, onAiModif
   const [deleting, setDeleting] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  // 只读源码查看 (自定义/AI/叠加策略有 .py 源文件, 内置策略由后端代码提供)
+  const [showSource, setShowSource] = useState(false)
+  const [sourceCode, setSourceCode] = useState('')
+  const [sourceType, setSourceType] = useState('')
+  const [sourceLoading, setSourceLoading] = useState(false)
+  const [sourceError, setSourceError] = useState('')
+  const [sourceCopied, setSourceCopied] = useState(false)
   // 当前分区页 + 未保存改动基线
   const [page, setPage] = useState<SettingsPage>('screen')
   const [baseline, setBaseline] = useState<Snapshot | null>(null)
@@ -547,6 +554,32 @@ export function StrategySettingsDialog({ strategyId, onClose, onSaved, onAiModif
   }
 
   const scoreCount = Object.keys(scoring).length
+
+  const openSource = async () => {
+    if (!strategyId) return
+    setShowSource(true)
+    setSourceLoading(true)
+    setSourceError('')
+    setSourceCopied(false)
+    try {
+      const src = await api.strategyGetSource(strategyId)
+      setSourceCode(src.code)
+      setSourceType(src.source)
+    } catch (e) {
+      setSourceCode('')
+      setSourceError(e instanceof Error ? e.message : '读取策略源码失败')
+    } finally {
+      setSourceLoading(false)
+    }
+  }
+
+  const copySource = async () => {
+    try {
+      await navigator.clipboard.writeText(sourceCode)
+      setSourceCopied(true)
+      window.setTimeout(() => setSourceCopied(false), 1600)
+    } catch { toast('复制失败，请手动选中代码复制', 'error') }
+  }
 
   if (!strategyId) return null
 
@@ -963,6 +996,10 @@ export function StrategySettingsDialog({ strategyId, onClose, onSaved, onAiModif
                   <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />有未保存的改动
                 </span>
               )}
+              <button onClick={openSource} title="查看策略 Python 源码（只读）"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-surface text-xs text-secondary hover:text-accent hover:border-accent/30 transition-colors cursor-pointer">
+                <Code2 className="h-3.5 w-3.5" />查看源码
+              </button>
               {onAiModify && (detail?.source === 'ai' || detail?.source === 'custom') && (
                 <button onClick={onAiModify}
                   className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-amber-400/30 bg-amber-400/8 text-amber-400 text-xs font-medium hover:bg-amber-400/15 transition-colors cursor-pointer">
@@ -976,6 +1013,46 @@ export function StrategySettingsDialog({ strategyId, onClose, onSaved, onAiModif
             </div>
           </div>
     </Modal>
+
+    {/* 源码查看 — 同样必须放 Modal 外, 避免 backdrop-blur + overflow-hidden 裁剪 */}
+    {showSource && (
+      <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm"
+        onClick={() => setShowSource(false)}>
+        <div className="flex h-[86vh] w-[min(1000px,94vw)] flex-col rounded-2xl border border-border/60 bg-surface shadow-2xl"
+          onClick={e => e.stopPropagation()} role="dialog" aria-label="策略源码">
+          <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-5 py-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Code2 className="h-4 w-4 shrink-0 text-accent" />
+              <span className="text-sm font-semibold text-foreground">策略源码</span>
+              <span className="truncate font-mono text-[10px] text-muted">{strategyId}.py</span>
+              {sourceType && <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-muted">{{ custom: '自定义', ai: 'AI', composite: '叠加' }[sourceType] ?? sourceType}</span>}
+            </div>
+            <div className="flex items-center gap-2">
+              <button onClick={copySource} disabled={!sourceCode}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs text-secondary transition-colors hover:text-accent disabled:opacity-40 cursor-pointer">
+                <Copy className="h-3.5 w-3.5" />{sourceCopied ? '已复制' : '复制代码'}
+              </button>
+              <button onClick={() => setShowSource(false)} aria-label="关闭源码"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:text-foreground cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto bg-base/60">
+            {sourceLoading ? (
+              <div className="flex h-full items-center justify-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin" />正在读取源码…</div>
+            ) : sourceError ? (
+              <div className="p-5 text-sm text-danger">{sourceError}</div>
+            ) : (
+              <pre className="p-5 font-mono text-[11.5px] leading-5 text-foreground whitespace-pre"><code>{sourceCode}</code></pre>
+            )}
+          </div>
+          <div className="shrink-0 border-t border-border/50 bg-surface/50 px-5 py-2.5 text-[11px] text-muted">
+            只读查看 · 自定义/AI/叠加策略文件位于 <span className="font-mono">data/strategies/{sourceType === 'ai' ? 'ai' : sourceType === 'composite' ? 'composite' : 'custom'}/{strategyId}.py</span>；要改代码请用「AI 修改」进入策略构建器第 2 步编辑并保存，改完后端会自动重新加载。
+          </div>
+        </div>
+      </div>
+    )}
 
     {/* 删除确认弹窗 — 必须放 Modal 外: Modal 面板有 backdrop-blur (为 fixed 后代建立定位上下文)
         + overflow-hidden, 放里面会导致本应全屏居中的确认框相对面板定位并被裁剪/错位。 */}
