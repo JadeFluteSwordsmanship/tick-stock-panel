@@ -2,6 +2,9 @@
  * 侧栏默认排序基准 — 扩展域页面迁移 (custom/) 的老用户升级兼容。
  *
  * 迁移前这 19 个路径按此顺序构成内置侧栏 (Layout 核心导航数组)。
+ * 2026-12: 用户明确要求「全球宏观驾驶舱」(/macro, 托管扩展包页面) 插在
+ * 看板与自选之间, 故显式插入第 2 位; 其余路径相对顺序完全不变,
+ * 已保存 nav_order 的老用户不受影响 (按路径字符串而非数字下标)。
  * 页面迁往 custom/<ns>/extension.tsx 后, 无保存排序的环境 (新装或
  * 从未调整过菜单的用户) 若按「核心在前、扩展追加」拼接, 11 个页面会
  * 整体沉底, 老用户升级即感知错位。因此默认顺序统一按本基准排序,
@@ -11,7 +14,7 @@
  * 修改本清单需同步回归 navOrder.test.ts。
  */
 export const DEFAULT_NAV_PATHS = [
-  '/', '/watchlist', '/screener', '/factors', '/backtest',
+  '/', '/macro', '/watchlist', '/screener', '/factors', '/backtest',
   '/stock-analysis', '/limit-ladder', '/concept-analysis', '/industry-analysis', '/financials',
   '/monitor', '/regime', '/abnormal', '/lots', '/paper', '/signals', '/review',
   '/indices', '/data',

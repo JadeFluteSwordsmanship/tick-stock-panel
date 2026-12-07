@@ -11,6 +11,11 @@ const layout: NavLayout = { v: 1, items: [
 ] }
 
 describe('nav layout', () => {
+  it('托管扩展页 /macro 按默认基准插在看板与自选之间', () => {
+    const withMacro = ['/', '/watchlist', '/screener', '/macro'].map(id => ({ id, visible: true }))
+    const result = resolveNavLayout(null, withMacro, [])
+    expect(result.items.map(x => x.id)).toEqual(['/', '/macro', '/watchlist', '/screener'])
+  })
   it('normalizes legacy analysis IDs, deduplicates, and pins home', () => {
     const result = resolveNavLayout(null, entries, ['auction', '/watchlist', 'auction', '/', '/settings'])
     expect(result.items.map(x => x.id)).toEqual(['/', '/analysis/auction', '/watchlist', '/screener'])

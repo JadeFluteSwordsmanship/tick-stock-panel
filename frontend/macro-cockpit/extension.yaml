@@ -1,0 +1,14 @@
+format: tick-extension-package
+format_version: 1
+id: macro.cockpit
+display_name: 全球宏观驾驶舱
+version: 1.0.0
+extension_api_version: 1
+author: local
+description: 全球宏观驾驶舱一期：美国利率与货币政策、宏观速览规则解释层与 AI 补充
+backend: backend.extension
+frontend: frontend/extension.mjs
+requires_app: '>=0.4.3'
+requires_python: '>=3.11'
+platforms: [any]
+requires: []
