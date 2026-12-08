@@ -114,6 +114,7 @@ def responses_kwargs(
     temperature: float | None,
     max_tokens: int | None,
     tools: Sequence[dict] | None = None,
+    reasoning_effort_override: str | None = None,
 ) -> dict[str, Any]:
     """构建 responses.create kwargs (与 _openai_kwargs 同语义, 参数名映射)。"""
     kwargs: dict[str, Any] = {}
@@ -121,10 +122,12 @@ def responses_kwargs(
         kwargs["max_output_tokens"] = max_tokens
     if temperature is not None:
         kwargs["temperature"] = temperature
-    if ai_provider.current_ai_provider() == ai_provider.OPENAI_PROVIDER:
-        effort = ai_provider.current_openai_reasoning_effort()
-        if effort:
-            kwargs["reasoning"] = {"effort": effort}
+    effort = reasoning_effort_override or (
+        ai_provider.current_openai_reasoning_effort()
+        if ai_provider.current_ai_provider() == ai_provider.OPENAI_PROVIDER else ""
+    )
+    if effort:
+        kwargs["reasoning"] = {"effort": effort}
     if tools:
         kwargs["tools"] = responses_tools(tools)
     return kwargs
@@ -267,11 +270,17 @@ async def run_text(
     temperature: float | None,
     max_tokens: int | None,
     timeout: float,
+    model: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> str:
-    """非流式纯文本 (generate_ai_text 的 Responses 分支)。"""
+    """非流式纯文本 (generate_ai_text 的 Responses 分支)。
+
+    model 仅覆盖本次请求的模型名, 供调用方做主/备模型降级, 不改全局配置。
+    """
     client = responses_client(timeout)
-    payload = responses_kwargs(temperature=temperature, max_tokens=max_tokens)
-    payload["model"] = ai_provider.current_ai_model()
+    payload = responses_kwargs(temperature=temperature, max_tokens=max_tokens,
+                               reasoning_effort_override=reasoning_effort)
+    payload["model"] = (model or "").strip() or ai_provider.current_ai_model()
     payload["input"] = chat_input(messages)
     resp = await _create_with_retry(client, payload=payload, stream=False)
     text = _response_text(resp).strip()

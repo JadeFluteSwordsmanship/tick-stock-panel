@@ -636,3 +636,9 @@ def cache_age() -> float | None:
 def explanation_path() -> Path | None:
     p = _cache_path()
     return p.with_name("explanation.json") if p else None
+
+
+def ai_config_path() -> Path | None:
+    """扩展自身的 AI 解读配置（备用模型链 / 单模型超时），不改宿主 secrets.json。"""
+    p = _cache_path()
+    return p.with_name("ai_config.json") if p else None

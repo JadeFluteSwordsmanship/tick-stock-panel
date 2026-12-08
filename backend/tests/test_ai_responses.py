@@ -502,7 +502,7 @@ def test_current_ai_protocol_config_and_fallback(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_generate_ai_text_routes_to_responses(monkeypatch):
-    async def fake_run_text(messages, *, temperature, max_tokens, timeout):
+    async def fake_run_text(messages, *, temperature, max_tokens, timeout, model=None, reasoning_effort=None):
         return "responses 回复"
 
     monkeypatch.setattr(secrets_store, "load", lambda: {"ai_protocol": "responses"})

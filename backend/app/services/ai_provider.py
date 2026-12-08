@@ -374,6 +374,8 @@ async def generate_ai_text(
     temperature: float | None = 0.3,
     max_tokens: int | None = 3000,
     timeout: float = 180.0,
+    model: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> str:
     """Return a complete AI response from the currently configured provider.
 
@@ -381,9 +383,16 @@ async def generate_ai_text(
     (如 deepseek reasoner 系)的思考 token 计入 max_tokens 预算, 显式限制
     会挤占正文甚至全部吃光(正文 0 字 + finish=length), 长分析类调用应放开。
     显式传入的数值会被钳制到配置的输出上限 (AI 设置可调)。
+
+    model 是**单次调用级覆盖**, 不改全局配置: 供调用方实现「主模型超时 →
+    备用模型」的降级链 (同一 provider / endpoint / Key 下换模型重试)。
+    reasoning_effort 同样是单次覆盖 (如结构化短输出传 "none"), 上游拒绝时
+    _openai_retry_kwargs 会自动去掉该参数重试。Codex CLI 走本机子进程,
+    这两个参数对它无效。
     """
     max_tokens = _resolve_max_tokens(max_tokens)
     _check_input_budget(messages, max_tokens=max_tokens)
+    override = (model or "").strip() or None
     if is_codex_cli_provider():
         return await _run_codex_cli(messages, max_tokens=max_tokens, timeout=max(timeout, CODEX_MIN_TIMEOUT_SECONDS))
     if is_responses_protocol():
@@ -394,12 +403,16 @@ async def generate_ai_text(
             temperature=temperature,
             max_tokens=max_tokens,
             timeout=timeout,
+            model=override,
+            reasoning_effort=reasoning_effort,
         )
     return await _run_openai_once(
         messages,
         temperature=temperature,
         max_tokens=max_tokens,
         timeout=timeout,
+        model=override,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -577,12 +590,16 @@ async def _run_openai_once(
     temperature: float | None,
     max_tokens: int | None,
     timeout: float,
+    model: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> str:
     message = await _run_openai_message_once(
         messages,
         temperature=temperature,
         max_tokens=max_tokens,
         timeout=timeout,
+        model=model,
+        reasoning_effort=reasoning_effort,
     )
     if message is None:
         return ""
@@ -596,25 +613,28 @@ async def _run_openai_message_once(
     max_tokens: int | None,
     timeout: float,
     tools: Sequence[dict] | None = None,
+    model: str | None = None,
+    reasoning_effort: str | None = None,
 ):
     """一次 OpenAI create() 调用, 返回完整 message (含 tool_calls, 而非仅 content)。
 
     _run_openai_once 只取 .content; 工具循环需要 .tool_calls 以回填 role:tool,
     故在此返回完整消息对象。tools 非空时以 tools= 透传, 否则走纯文本路径。
+    model 仅覆盖本次请求的模型名, 不写回 secrets.json。
     """
     ai_key = secrets_store.get_ai_key()
     if not ai_key:
         raise RuntimeError("AI API Key 未配置, 请在设置页配置")
 
     client = _openai_client(ai_key, timeout)
-    model = current_ai_model()
+    base_url = secrets_store.get_ai_config("ai_base_url", settings.ai_base_url)
+    model = (model or "").strip() or current_ai_model()
     req_messages = (
-        prepare_tool_messages(
-            messages, model=model,
-            base_url=secrets_store.get_ai_config("ai_base_url", settings.ai_base_url),
-        ) if tools else list(messages)
+        prepare_tool_messages(messages, model=model, base_url=base_url) if tools else list(messages)
     )
-    kwargs = _openai_kwargs(temperature=temperature, max_tokens=max_tokens, tools=tools)
+    kwargs = _openai_kwargs(temperature=temperature, max_tokens=max_tokens,
+                            model=model, base_url=base_url, tools=tools,
+                            reasoning_effort_override=reasoning_effort)
     while True:
         try:
             resp = await client.chat.completions.create(
@@ -892,6 +912,7 @@ def _openai_kwargs(
     base_url: str = "",
     prefer_final_answer: bool = False,
     tools: Sequence[dict] | None = None,
+    reasoning_effort_override: str | None = None,
 ) -> dict:
     """Build OpenAI create() kwargs and map supported provider capabilities.
 
@@ -903,7 +924,9 @@ def _openai_kwargs(
         kwargs["max_tokens"] = max_tokens
     if temperature is not None:
         kwargs["temperature"] = temperature
-    if current_ai_provider() == OPENAI_PROVIDER:
+    if reasoning_effort_override:
+        kwargs["reasoning_effort"] = reasoning_effort_override
+    elif current_ai_provider() == OPENAI_PROVIDER:
         reasoning_effort = current_openai_reasoning_effort()
         if reasoning_effort:
             kwargs["reasoning_effort"] = reasoning_effort

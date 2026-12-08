@@ -400,8 +400,9 @@ async def test_generate_ai_text_clamps_max_tokens_to_config_cap(monkeypatch):
     monkeypatch.setattr(ai_provider, "current_ai_max_output_tokens", lambda: 3000)
     monkeypatch.setattr(ai_provider, "current_ai_context_window", lambda: 64000)
 
-    async def fake_run(messages, *, temperature, max_tokens, timeout):
+    async def fake_run(messages, *, temperature, max_tokens, timeout, model=None, reasoning_effort=None):
         captured["max_tokens"] = max_tokens
+        captured["model"] = model
         return "ok"
 
     monkeypatch.setattr(ai_provider, "_run_openai_once", fake_run)
@@ -421,7 +422,7 @@ async def test_generate_ai_text_default_cap_and_none_passthrough(monkeypatch):
     monkeypatch.setattr(ai_provider, "current_ai_max_output_tokens", lambda: 4000)
     monkeypatch.setattr(ai_provider, "current_ai_context_window", lambda: 64000)
 
-    async def fake_run(messages, *, temperature, max_tokens, timeout):
+    async def fake_run(messages, *, temperature, max_tokens, timeout, model=None, reasoning_effort=None):
         captured["max_tokens"] = max_tokens
         return "ok"
 
@@ -432,6 +433,65 @@ async def test_generate_ai_text_default_cap_and_none_passthrough(monkeypatch):
         [{"role": "user", "content": "hi"}], max_tokens=None,
     )
     assert captured["max_tokens"] is None  # None = 推理模型放开, 不钳制
+
+
+@pytest.mark.asyncio
+async def test_generate_ai_text_model_override_is_per_call(monkeypatch):
+    """单次模型覆盖必须下发到请求, 且不改写全局 ai_model（主/备模型降级链依赖此点）。"""
+    calls: list[dict] = []
+    monkeypatch.setattr(ai_provider, "is_codex_cli_provider", lambda: False)
+    monkeypatch.setattr(ai_provider, "is_responses_protocol", lambda: False)
+    monkeypatch.setattr(ai_provider, "current_ai_max_output_tokens", lambda: 3000)
+    monkeypatch.setattr(ai_provider, "current_ai_context_window", lambda: 64000)
+    monkeypatch.setattr(ai_provider, "current_ai_model", lambda: "hy4")
+
+    async def fake_openai(messages, *, temperature, max_tokens, timeout, model=None, reasoning_effort=None):
+        calls.append({"model": model, "timeout": timeout})
+        return "ok"
+
+    monkeypatch.setattr(ai_provider, "_run_openai_once", fake_openai)
+    await ai_provider.generate_ai_text([{"role": "user", "content": "hi"}], model="hy4-flash", timeout=40)
+    await ai_provider.generate_ai_text([{"role": "user", "content": "hi"}])
+    assert calls == [{"model": "hy4-flash", "timeout": 40}, {"model": None, "timeout": 180.0}]
+    assert ai_provider.current_ai_model() == "hy4"
+
+
+def test_openai_kwargs_single_call_reasoning_effort_override(monkeypatch):
+    """推理档覆盖只作用于本次请求, 不改写全局 ai_reasoning_effort。"""
+    monkeypatch.setattr(ai_provider, "current_ai_provider", lambda: "openai_compat")
+    assert ai_provider._openai_kwargs(temperature=0.2, max_tokens=100) == {"max_tokens": 100, "temperature": 0.2}
+    assert ai_provider._openai_kwargs(temperature=0.2, max_tokens=100,
+                                      reasoning_effort_override="none")["reasoning_effort"] == "none"
+
+
+@pytest.mark.asyncio
+async def test_openai_message_once_uses_override_model(monkeypatch):
+    """chat.completions .create 的 model 取覆盖值; 空字符串仍回退当前模型。"""
+    seen: list[str] = []
+    monkeypatch.setattr(ai_provider.secrets_store, "get_ai_key", lambda: "sk-test")
+    monkeypatch.setattr(ai_provider, "current_ai_model", lambda: "hy4")
+    monkeypatch.setattr(ai_provider, "current_ai_provider", lambda: "openai_compat")
+    monkeypatch.setattr(ai_provider, "_openai_kwargs", lambda **kw: {})
+
+    class _Completions:
+        async def create(self, *, model, messages, **kwargs):
+            seen.append(model)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))])
+
+    class _Client:
+        chat = SimpleNamespace(completions=_Completions())
+
+    monkeypatch.setattr(ai_provider, "_openai_client", lambda key, timeout: _Client())
+    out = await ai_provider._run_openai_message_once(
+        [{"role": "user", "content": "hi"}], temperature=0.2, max_tokens=None, timeout=30,
+        model="hy4-flash",
+    )
+    assert out.content == "ok"
+    await ai_provider._run_openai_message_once(
+        [{"role": "user", "content": "hi"}], temperature=0.2, max_tokens=None, timeout=30,
+        model="  ",
+    )
+    assert seen == ["hy4-flash", "hy4"]
 
 
 def test_save_ai_settings_persists_token_sizes(monkeypatch):
