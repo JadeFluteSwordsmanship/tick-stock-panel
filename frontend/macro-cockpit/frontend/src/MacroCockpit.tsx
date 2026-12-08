@@ -16,16 +16,28 @@ const card: React.CSSProperties = { background: SURFACE, border: `1px solid ${BO
 const h2: React.CSSProperties = { fontSize: 15, fontWeight: 500, margin: 0, color: PRIMARY }
 const small: React.CSSProperties = { fontSize: 11, lineHeight: 1.7, color: MUTED }
 
-type Series = { id: string; label: string; unit: string; change_kind: string; points: [string, number][]; last: number | null; last_date: string | null; delta: number | null; delta_label: string; stale_days: number | null; stale: boolean; source: string }
+type Series = { id: string; label: string; unit: string; freq: string; change_kind: string; group: string; points: [string, number][]; last: number | null; last_date: string | null; delta: number | null; delta_label: string; stale_days: number | null; stale: boolean; source: string; announce_date: string | null }
+type ChartSpec = { title: string; ids: string[]; rebased?: boolean; note?: string }
+type TableSpec = { title: string; ids: string[] }
+type ModuleSpec = { n: string; title: string; note: string; charts: ChartSpec[]; tables: TableSpec[]; footnote: string }
+type LocalData = {
+  as_of: string | null
+  indices: { id: string; label: string; points: [string, number][]; last: number; delta: number | null }[]
+  amount: { points: [string, number][]; last: number | null }
+  sectors: { leaders: { name: string; ret: number; n: number }[]; laggards: { name: string; ret: number; n: number }[]; count: number; window?: string }
+  missing: string[]
+}
 type Snap = {
   as_of: string; generated_at: string
   groups: Record<string, { label: string; note: string }>
   cards: { id: string; label: string; value: number | null; date: string | null; delta: number | null; delta_label: string; points: [string, number][]; note?: string; source: string; stale: boolean }[]
   series: Record<string, Series>
-  status: { sources: { id: string; label: string; ok: boolean }[]; errors: string[]; note: string }
+  modules: ModuleSpec[]
+  local: LocalData
+  status: { sources: { id: string; label: string; ok: boolean }[]; errors: string[]; note: string; series_count?: number }
   rules: {
-    headline: string
-    changes: { id: string; label: string; direction: string; delta_text: string; window: string; z: number | null; driver: string; as_of: string; stale: boolean }[]
+    headline: string; coverage?: string
+    changes: { id: string; label: string; direction: string; delta: number | null; delta_text: string; window: string; z: number | null; driver: string; as_of: string; stale: boolean }[]
     drivers: { tag: string; label: string; summary: string; evidence: string[] }[]
     a_share: { beneficiaries: string[]; pressured: string[]; pricing: string[]; caveat: string }
     window_note: string
@@ -96,7 +108,7 @@ export function MacroCockpit() {
           <div>
             <h1 style={{ fontSize: 22, fontWeight: 500, margin: 0 }}>全球宏观驾驶舱</h1>
             <p style={{ ...small, margin: '4px 0 0' }}>
-              数据截至 {snap?.as_of ?? '—'} · 各指标保留自身发布日期 · 页面生成 {snap?.generated_at?.slice(11, 19) ?? '—'}
+              数据截至 {snap?.as_of ?? '—'} · {snap?.status.series_count ?? 0} 条序列 / 5 个模块 · 各指标保留自身发布日期 · 页面生成 {snap?.generated_at?.slice(11, 19) ?? '—'}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -114,12 +126,13 @@ export function MacroCockpit() {
           <TopCards snap={snap} />
           <Explanation snap={snap} ai={ai} aiNote={aiNote} />
           <Module01 snap={snap} seriesOf={seriesOf} />
+          {snap.modules.map(m => <ModuleSection key={m.n} m={m} snap={snap} seriesOf={seriesOf} />)}
           <div style={{ ...small, ...card, marginTop: 18 }}>
             <b style={{ fontWeight: 500, color: SECOND }}>口径与来源</b><br />
             {snap.status.note} {snap.rules.window_note}<br />
-            FRED（免密钥公开 CSV）、美国财政部 TIPS 实际收益率曲线、WeStock CLI（DXY / 30天联邦基金期货 / COMEX 黄金）、gold-api（现货金）。
-            CME FedWatch 概率与通胀掉期不可用，未以推测值代替；2Y 盈亏平衡通胀率无免密钥序列，展示缺失。<br />
-            {snap.rules.a_share.caveat}
+            FRED（免密钥公开 CSV）、美国财政部 TIPS 实际收益率曲线、WeStock CLI（外汇/商品日K、中美结构化宏观，带 INFO_DATE 公告日）、gold-api（现货金）、宿主本地日K与同花顺行业分类（A股内部结构，只读）。
+            CME FedWatch 概率、通胀掉期、ISM PMI、两融余额、沪深300 本地指数池不可得，均在对应模块标注缺失，未以推测值代替。<br />
+            {snap.rules.coverage ?? ''}<br />{snap.rules.a_share.caveat}
           </div>
         </>}
       </div>
@@ -229,4 +242,100 @@ function Module01({ snap, seriesOf }: { snap: Snap; seriesOf: (ids: string[]) =>
       政策利率预期不使用 CME FedWatch：目标区间来自 FRED（DFEDTARU/DFEDTARL），有效利率 EFFR，隐含路径用 30 天联邦基金期货 `fuZQ` 价格换算 `100 − 价格`，再与 2Y 收益率对照观察「预期相对上周/上月的变化」。
     </div>
   </Section>
+}
+
+const UNIT_SUFFIX: Record<string, string> = { pct: '%', index: '', price: '', fx: '', mn_usd: ' 百万$', trn_usd: ' 万亿$', k: ' 千' }
+function fmtValue(v: number | null | undefined, unit: string) {
+  if (v == null) return '—'
+  const abs = Math.abs(v)
+  return `${v.toFixed(abs >= 1000 ? 0 : abs >= 100 ? 1 : 2)}${UNIT_SUFFIX[unit] ?? ''}`
+}
+function fmtSeriesDelta(s: Series) {
+  const d = fmtDelta(s.delta, s.change_kind)
+  return s.change_kind === 'diff' && s.unit === 'pct' && s.delta != null ? `${d}pp` : d
+}
+const th: React.CSSProperties = { textAlign: 'left', fontWeight: 500, color: SECOND, padding: '5px 8px', borderBottom: `1px solid ${BORDER}`, whiteSpace: 'nowrap' }
+const td: React.CSSProperties = { padding: '5px 8px', borderBottom: `1px solid ${BORDER}`, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }
+
+/** 低/混合频率序列的读数表：发布日期、公告日、窗口变化、来源、stale 全部可见。 */
+function SeriesTable({ ids, snap }: { ids: string[]; snap: Snap }) {
+  return <div style={{ overflowX: 'auto', border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+      <thead><tr>
+        <th style={th}>指标</th><th style={th}>最新值</th><th style={th}>统计日</th>
+        <th style={th}>公告日</th><th style={th}>窗口变化</th><th style={th}>频率</th><th style={th}>来源</th>
+      </tr></thead>
+      <tbody>{ids.map(id => {
+        const s = snap.series[id]
+        if (!s) return null
+        return <tr key={id}>
+          <td style={{ ...td, color: PRIMARY, minWidth: 150 }}>{s.label}{s.stale && <span style={{ color: 'hsl(var(--warning))', marginLeft: 5 }}>stale</span>}</td>
+          <td style={td}>{fmtValue(s.last, s.unit)}</td>
+          <td style={{ ...td, color: MUTED }}>{s.last_date ?? '—'}</td>
+          <td style={{ ...td, color: MUTED }}>{s.announce_date ?? '—'}</td>
+          <td style={{ ...td, color: color(s.delta) }}>{fmtSeriesDelta(s)}<span style={{ color: MUTED, marginLeft: 4 }}>{s.delta_label}</span></td>
+          <td style={{ ...td, color: MUTED }}>{s.freq}</td>
+          <td style={{ ...td, color: MUTED }}>{s.source}</td>
+        </tr>
+      })}</tbody>
+    </table>
+  </div>
+}
+
+/** 模块 02-05 通用渲染：图表 / 读数表 / 口径说明由后端 modules 清单驱动。 */
+function ModuleSection({ m, snap, seriesOf }: { m: ModuleSpec; snap: Snap; seriesOf: (ids: string[]) => ChartSeries[] }) {
+  return <Section n={m.n} title={m.title} note={m.note}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 14, marginBottom: 14 }}>
+      {m.charts.map(c => <div key={c.title} style={{ border: `1px solid ${BORDER}`, borderRadius: 10, padding: 12 }}>
+        <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 2 }}>{c.title}</div>
+        <div style={{ ...small, marginBottom: 8 }}>{c.note ?? ''}</div>
+        <LineChart series={seriesOf(c.ids)} rebased={!!c.rebased} />
+      </div>)}
+    </div>
+    {m.tables.map(t => <div key={t.title} style={{ marginBottom: 12 }}>
+      <div style={{ ...h2, fontSize: 13, marginBottom: 8 }}>{t.title}</div>
+      <SeriesTable ids={t.ids} snap={snap} />
+    </div>)}
+    <div style={small}>{m.footnote}</div>
+    {m.n === '05' && <AShareStructure local={snap.local} />}
+  </Section>
+}
+
+/** A股内部结构：本地日K与行业分类直接计算，缺失项明确列出。 */
+function AShareStructure({ local }: { local: LocalData }) {
+  const amt = local.amount?.points ?? []
+  return <div style={{ marginTop: 14, borderTop: `1px solid ${BORDER}`, paddingTop: 12 }}>
+    <div style={{ ...h2, fontSize: 13, marginBottom: 4 }}>A股内部结构</div>
+    <div style={{ ...small, marginBottom: 10 }}>本地日K只读计算 · 数据截至 {local.as_of ?? '—'} · 当日未完成 bar 已剔除</div>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
+      <div style={{ border: `1px solid ${BORDER}`, borderRadius: 10, padding: 12 }}>
+        <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 8 }}>主要指数 · 近20交易日</div>
+        {(local.indices ?? []).length === 0 && <div style={small}>本地指数数据不足</div>}
+        {(local.indices ?? []).map(x => <div key={x.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '4px 0', borderBottom: `1px solid ${BORDER}` }}>
+          <span>{x.label} <span style={{ color: MUTED }}>{x.id}</span></span>
+          <span>{x.last.toFixed(2)} <span style={{ color: color(x.delta) }}>{fmtDelta(x.delta, 'pct_change')}</span></span>
+        </div>)}
+      </div>
+      <div style={{ border: `1px solid ${BORDER}`, borderRadius: 10, padding: 12 }}>
+        <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 4 }}>全A成交额（亿元）</div>
+        <div style={{ ...small, marginBottom: 6 }}>个股 amount 求和 / 1e8；最新 {fmtValue(amt.at(-1)?.[1], '')}</div>
+        <LineChart series={[{ id: 'amount', label: '全A成交额', points: amt.slice(-60) }]} height={150} unit="" />
+      </div>
+      <div style={{ border: `1px solid ${BORDER}`, borderRadius: 10, padding: 12 }}>
+        <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 4 }}>行业相对强弱 · 20 交易日</div>
+        <div style={{ ...small, marginBottom: 8 }}>
+          同花顺一级行业等权收益，成分 ≥5 只，共 {local.sectors?.count ?? 0} 个行业 · {local.sectors?.window ?? ''}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div><div style={{ ...small, color: BULL }}>领先</div>
+            {(local.sectors?.leaders ?? []).map(x => <div key={x.name} style={{ fontSize: 11, lineHeight: 1.8, display: 'flex', justifyContent: 'space-between' }}>
+              <span>{x.name}</span><span style={{ color: BULL }}>{x.ret.toFixed(2)}%</span></div>)}</div>
+          <div><div style={{ ...small, color: BEAR }}>落后</div>
+            {(local.sectors?.laggards ?? []).map(x => <div key={x.name} style={{ fontSize: 11, lineHeight: 1.8, display: 'flex', justifyContent: 'space-between' }}>
+              <span>{x.name}</span><span style={{ color: BEAR }}>{x.ret.toFixed(2)}%</span></div>)}</div>
+        </div>
+      </div>
+    </div>
+    <div style={{ ...small, marginTop: 10 }}>未接入：{(local.missing ?? []).join('；')}</div>
+  </div>
 }

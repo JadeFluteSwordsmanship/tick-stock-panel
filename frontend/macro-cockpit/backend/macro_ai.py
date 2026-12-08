@@ -13,7 +13,7 @@ from typing import Any
 
 from . import macro_store
 
-SYSTEM = """你是宏观研究助理。用户会给你一段由规则引擎生成的 JSON facts（含指标变化、驱动标签、A股映射）。
+SYSTEM = """你是宏观研究助理。用户会给你一段由规则引擎生成的 JSON facts（含指标变化、驱动标签、A股映射、coverage 数据覆盖说明）。
 请把它组织成一段可核验的中文解读，严格返回如下 JSON 对象，不要输出 Markdown、代码围栏或解释文字：
 {
   "headline": "不超过 90 字的一句话总览",
@@ -26,7 +26,8 @@ SYSTEM = """你是宏观研究助理。用户会给你一段由规则引擎生�
 1. 只能引用 facts 中出现的数值、日期与指标 id；不得新增任何数字或预测数值。
 2. changes 最多 6 条，drivers 最多 5 条，每个数组最多 6 项。
 3. 不得给出买卖建议、目标价或收益承诺；措辞用「可能」「倾向于」等概率表述。
-4. 所有文本使用简体中文。
+4. 不得宣称 facts.coverage 中列为「未接入」的指标已有数据，不得把不同频率指标混为同一时间口径。
+5. 所有文本使用简体中文。
 """
 
 _TAGS = {"growth", "inflation", "monetary", "credit", "safehaven"}

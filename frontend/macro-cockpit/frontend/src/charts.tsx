@@ -1,5 +1,3 @@
-import React from 'react'
-
 export type ChartSeries = { id: string; label: string; points: [string, number][] }
 
 export const PALETTE = ['#3B82F6', '#F79009', '#12B76A', '#A855F7', '#F04438', '#8E8E96']
@@ -7,11 +5,18 @@ export const PALETTE = ['#3B82F6', '#F79009', '#12B76A', '#A855F7', '#F04438', '
 const FG = 'hsl(var(--fg-secondary))'
 const GRID = 'hsl(var(--border))'
 
-/** 轻量 SVG 多序列趋势图 — 页面插件自包含, 不引入图表库。 */
-export function LineChart({ series, height = 190, unit = '%' }: {
-  series: ChartSeries[]; height?: number; unit?: string
+/** 轻量 SVG 多序列趋势图 — 页面插件自包含, 不引入图表库。
+ * rebased=true 时各序列按自身首值归一为 100, 用于不同量纲/频率的方向对比。 */
+export function LineChart({ series, height = 190, unit = '%', rebased = false }: {
+  series: ChartSeries[]; height?: number; unit?: string; rebased?: boolean
 }) {
-  const pts = series.filter(s => s.points.length > 1)
+  const data: ChartSeries[] = rebased ? series.map(s => {
+    const base = s.points.length > 1 ? s.points[0][1] : 0
+    return { ...s, points: base ? s.points.map(p => [p[0], p[1] / base * 100] as [string, number]) : [] }
+  }) : series
+  const labelUnit = rebased ? '' : unit
+  const decimals = rebased ? 1 : (unit === '%' ? 2 : 1)
+  const pts = data.filter(s => s.points.length > 1)
   if (!pts.length) return <div style={{ height, display: 'grid', placeItems: 'center', fontSize: 12, color: FG }}>数据不足，无法绘制趋势</div>
   const W = 640, H = height, L = 46, R = 12, T = 12, B = 26
   const all = pts.flatMap(s => s.points.map(p => p[1]))
@@ -30,7 +35,7 @@ export function LineChart({ series, height = 190, unit = '%' }: {
           const v = lo + f * (hi - lo)
           return <g key={f}>
             <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke={GRID} strokeWidth="0.5" />
-            <text x={L - 6} y={y(v) + 3} textAnchor="end" fontSize="10" fill={FG}>{v.toFixed(unit === '%' ? 2 : 0)}</text>
+            <text x={L - 6} y={y(v) + 3} textAnchor="end" fontSize="10" fill={FG}>{v.toFixed(rebased ? 0 : (unit === '%' ? 2 : 0))}</text>
           </g>
         })}
         {pts.map((s, i) => {
@@ -47,7 +52,7 @@ export function LineChart({ series, height = 190, unit = '%' }: {
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 4, fontSize: 11, color: FG }}>
         {pts.map((s, i) => <span key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <i style={{ width: 10, height: 2, background: PALETTE[i % PALETTE.length], display: 'inline-block' }} />
-          {s.label} <b style={{ fontWeight: 500, color: 'hsl(var(--fg-primary))' }}>{s.points.at(-1)?.[1]?.toFixed(unit === '%' ? 2 : 1)}{unit}</b>
+          {s.label} <b style={{ fontWeight: 500, color: 'hsl(var(--fg-primary))' }}>{s.points.at(-1)?.[1]?.toFixed(decimals)}{labelUnit}</b>
         </span>)}
       </div>
     </div>
