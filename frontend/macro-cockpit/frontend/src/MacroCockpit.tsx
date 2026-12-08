@@ -34,7 +34,7 @@ type Snap = {
   series: Record<string, Series>
   modules: ModuleSpec[]
   local: LocalData
-  status: { sources: { id: string; label: string; ok: boolean }[]; errors: string[]; note: string; series_count?: number }
+  status: { sources: { id: string; label: string; ok: boolean }[]; errors: string[]; note: string; series_count?: number; refreshing?: boolean }
   rules: {
     headline: string; coverage?: string
     changes: { id: string; label: string; direction: string; delta: number | null; delta_text: string; window: string; z: number | null; driver: string; as_of: string; stale: boolean }[]
@@ -68,6 +68,7 @@ export function MacroCockpit() {
   const [busy, setBusy] = useState(false)
   const [aiBusy, setAiBusy] = useState(false)
   const [aiNote, setAiNote] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
   const alive = useRef(true)
   useEffect(() => () => { alive.current = false }, [])
 
@@ -77,12 +78,24 @@ export function MacroCockpit() {
       const d = await ctx.api.extensionRequest<Snap>(EXT, force ? 'refresh' : 'snapshot',
         { method: force ? 'POST' : 'GET', timeoutMs: 150000, quiet: true })
       if (!alive.current) return
-      setSnap(d); setAi(d.ai ?? null)
+      setSnap(d); setAi(d.ai ?? null); setRefreshing(!!d.status?.refreshing)
     } catch (e) {
       if (alive.current) setErr(e instanceof Error ? e.message : String(e))
     } finally { if (alive.current) setBusy(false) }
   }, [])
   useEffect(() => { void load() }, [load])
+  // 后台刷新完成后自动换上新的落盘快照, 用户无需手动点刷新或切页
+  useEffect(() => {
+    if (!refreshing) return
+    const timer = setInterval(async () => {
+      try {
+        const s = await ctx.api.extensionRequest<{ refreshing: boolean }>(EXT, 'status', { quiet: true })
+        if (!alive.current) return
+        if (!s.refreshing) { setRefreshing(false); void load(false) }
+      } catch { /* 状态查询失败不影响已展示的快照 */ }
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [refreshing, load])
 
   const runAi = useCallback(async (force = false) => {
     setAiBusy(true); setAiNote('')
@@ -108,7 +121,8 @@ export function MacroCockpit() {
           <div>
             <h1 style={{ fontSize: 22, fontWeight: 500, margin: 0 }}>全球宏观驾驶舱</h1>
             <p style={{ ...small, margin: '4px 0 0' }}>
-              数据截至 {snap?.as_of ?? '—'} · {snap?.status.series_count ?? 0} 条序列 / 5 个模块 · 各指标保留自身发布日期 · 页面生成 {snap?.generated_at?.slice(11, 19) ?? '—'}
+              数据截至 {snap?.as_of ?? '—'} · {snap?.status.series_count ?? 0} 条序列 / 5 个模块 · 各指标保留自身发布日期 · 快照落盘 {snap?.generated_at?.replace('T', ' ').slice(0, 19) ?? '—'}
+              {refreshing && <span style={{ color: 'hsl(var(--warning))', marginLeft: 8 }}>· 后台刷新中，当前展示已落盘快照</span>}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>

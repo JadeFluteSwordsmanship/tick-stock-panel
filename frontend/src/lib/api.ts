@@ -546,6 +546,8 @@ export interface OverviewDimensionRankItem {
 
 export interface OverviewMarket {
   as_of: string | null
+  /** 前端显式选择的日期; 与 as_of 不同时表示非交易日已回退到最近交易日 */
+  requested_as_of?: string | null
   quote_status: {
     enabled?: boolean
     running?: boolean

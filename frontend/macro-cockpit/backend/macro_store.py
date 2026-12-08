@@ -36,7 +36,9 @@ TREASURY_URL = (
 GOLD_URL = "https://api.gold-api.com/price/{symbol}"
 HTTP_TIMEOUT = 20.0
 WESTOCK_TIMEOUT = 40.0
-CACHE_TTL = 1800.0
+# 宏观序列以日/周/月频发布, 6 小时足够覆盖一个交易日的发布节奏;
+# 过期后走 stale-while-revalidate: 先返回落盘快照, 后台线程慢慢刷新。
+CACHE_TTL = 6 * 3600.0
 _MAX_POINTS = 400
 
 # id -> (label, unit, freq, change_kind, group)
@@ -558,12 +560,61 @@ def _collect() -> dict[str, Any]:
     }
 
 
+_STATE_LOCK = threading.Lock()
+_refresh_active = False
+
+
+def refresh_status() -> bool:
+    """后台刷新是否进行中 (供 /status 轻量轮询)。"""
+    with _STATE_LOCK:
+        return _refresh_active
+
+
+def _start_background_refresh() -> None:
+    """stale-while-revalidate: 立即返回旧快照, 后台单线程刷新落盘。"""
+    global _refresh_active
+    with _STATE_LOCK:
+        if _refresh_active:
+            return
+        _refresh_active = True
+
+    def work() -> None:
+        global _refresh_active
+        try:
+            with _LOCK:
+                snap = _collect()
+                snap["_ts"] = time.time()
+                _write_cache(snap)
+        except Exception:  # 后台刷新失败不影响已落盘快照, 下次请求会再试
+            pass
+        finally:
+            with _STATE_LOCK:
+                _refresh_active = False
+
+    threading.Thread(target=work, daemon=True, name="macro-snapshot-refresh").start()
+
+
 def load_snapshot(force: bool = False) -> dict[str, Any]:
-    """读缓存; 超过 TTL 或 force 时重新取数 (带进程内互斥)。"""
+    """读落盘快照; 过期时立即返回旧数据并触发后台刷新, 只有 force 才同步等取数。"""
+    if force:
+        with _LOCK:
+            snap = _collect()
+            snap["_ts"] = time.time()
+            _write_cache(snap)
+            return _public(snap)
+
+    # 命中缓存路径不取 _LOCK: 后台刷新持有 _LOCK 期间也不能阻塞页面打开。
+    cached = _read_cache()
+    if cached and cached.get("modules"):
+        age = time.time() - (cached.get("_ts") or 0)
+        if age >= CACHE_TTL:
+            _start_background_refresh()
+        return _public(cached)
+
+    # 首次安装/缓存损坏: 必须同步取一次, 双重检查避免并发重复取数。
     with _LOCK:
         cached = _read_cache()
-        age = time.time() - (cached.get("_ts") or 0) if cached else math.inf
-        if cached and not force and age < CACHE_TTL and cached.get("modules"):
+        if cached and cached.get("modules"):
             return _public(cached)
         snap = _collect()
         snap["_ts"] = time.time()

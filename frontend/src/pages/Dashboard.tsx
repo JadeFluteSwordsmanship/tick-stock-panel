@@ -318,6 +318,13 @@ export function Dashboard() {
         </div>
       </div>
 
+      {/* 所选日期是非交易日/无本地分区时, 后端已归一到最近交易日, 明确提示避免误读为"没数据" */}
+      {data.requested_as_of && data.as_of && data.requested_as_of !== data.as_of && (
+        <div className="mb-1.5 rounded-card border border-accent/30 bg-accent/8 px-3 py-1.5 text-[11px] text-secondary">
+          所选 {data.requested_as_of} 非交易日（本地无该日分区），已显示最近交易日 <strong className="text-foreground">{data.as_of}</strong> 的落盘数据；看板历史日期不依赖实时行情。
+        </div>
+      )}
+
       {/* 自选实时模式提示: 大盘看板为盘后数据, 仅自选实时。避免用户误读为全市场实时。 */}
       {quoteMode === 'watchlist' && (
         <div className="mb-1.5 flex items-start gap-2 rounded-card border border-amber-500/30 bg-amber-500/8 px-3 py-1.5 text-[11px] leading-relaxed">

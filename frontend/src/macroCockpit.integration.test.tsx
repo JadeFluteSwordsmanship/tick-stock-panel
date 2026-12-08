@@ -32,7 +32,7 @@ const snap = {
   as_of: '2026-12-07', generated_at: '2026-12-07T22:00:00', groups: {},
   cards: [{ id: 'DXY', label: '美元指数 DXY', value: 104.94, date: '2026-12-04', delta: 2.6, delta_label: '近20个交易日', points: [], source: 'WeStock', stale: false }],
   series, modules, local,
-  status: { sources: [], errors: [], note: 'note', series_count: 66 },
+  status: { sources: [], errors: [], note: 'note', series_count: 66, refreshing: false },
   rules: { headline: '测试总览', coverage: '数据覆盖说明', changes: [], drivers: [],
     a_share: { beneficiaries: [], pressured: [], pricing: [], caveat: 'caveat' }, window_note: 'w' },
   ai: null,
@@ -56,6 +56,7 @@ it('renders the five-module cockpit page from the managed extension bundle', asy
   const text = host.textContent ?? ''
   expect(text).toContain('全球宏观驾驶舱')
   expect(text).toContain('66 条序列 / 5 个模块')
+  expect(text).toContain('快照落盘 2026-12-07 22:00:00')
   expect(text).toContain('宏观速览')
   expect(text).toContain('美国货币政策与利率')
   expect(text).toContain('全球流动性与汇率')

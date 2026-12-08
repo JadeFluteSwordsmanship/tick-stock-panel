@@ -22,8 +22,9 @@ def setup(registrar) -> None:
     @router.get("/status")
     def status() -> dict[str, Any]:
         return {"ready": macro_store._DATA_DIR is not None, "id": EXTENSION_ID,
-                "version": "1.1.2", "cache_age_s": macro_store.cache_age(),
-                "cache_ttl_s": macro_store.CACHE_TTL}
+                "version": "1.1.3", "cache_age_s": macro_store.cache_age(),
+                "cache_ttl_s": macro_store.CACHE_TTL,
+                "refreshing": macro_store.refresh_status()}
 
     @router.get("/snapshot")
     def snapshot() -> dict[str, Any]:
@@ -44,7 +45,8 @@ def setup(registrar) -> None:
 
 def _compose(snap: dict[str, Any]) -> dict[str, Any]:
     facts = macro_rules.build_facts(snap)
-    return {**snap, "rules": facts, "ai": macro_ai.cached_for(facts)}
+    status = {**(snap.get("status") or {}), "refreshing": macro_store.refresh_status()}
+    return {**snap, "status": status, "rules": facts, "ai": macro_ai.cached_for(facts)}
 
 
 def startup(context) -> None:

@@ -8,7 +8,7 @@
 
 ```bash
 cd frontend/macro-cockpit
-python3 build.py 1.1.2     # → packages/macro-cockpit-<version>.zip
+python3 build.py 1.1.3     # → packages/macro-cockpit-<version>.zip
 ```
 
 在「设置 → 导入与备份」上传 ZIP，确认来源可信后安装，**重启后端**再刷新浏览器。
@@ -67,3 +67,11 @@ python3 build.py 1.1.2     # → packages/macro-cockpit-<version>.zip
 
 缓存与安装文件都在 `data/`（私有仓库忽略）：`data/macro/snapshot.json`、
 `data/macro/explanation.json`、`data/extensions/macro.cockpit/`。换机只需重新上传 ZIP。
+
+## 缓存与刷新（stale-while-revalidate）
+
+快照落盘在 `data/macro/snapshot.json`，`GET /snapshot` 命中缓存直接返回（实测约 17ms）。
+缓存 TTL 6 小时；过期后**先立即返回已落盘快照**，同时后台单线程刷新，页面顶部显示
+「后台刷新中」并轮询 `/status`，刷新完成后自动换上新快照。只有点击「刷新数据」
+（`POST /refresh`）才同步等待 57 个数据源取数（约 19s）。首次安装或缓存损坏时
+才必须同步取一次。这样切换页面永远不会卡在外部数据源上。

@@ -53,6 +53,6 @@ def build_zip(version: str) -> Path:
 
 
 if __name__ == "__main__":
-    v = sys.argv[1] if len(sys.argv) > 1 else "1.1.2"
+    v = sys.argv[1] if len(sys.argv) > 1 else "1.1.3"
     build_frontend()
     build_zip(v)

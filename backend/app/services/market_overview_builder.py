@@ -390,6 +390,23 @@ def _pct_band_rows(values: list[float]) -> list[dict]:
 # 主装配入口
 # ================================================================
 
+def _resolve_trading_date(repo, target: date) -> date | None:
+    """把显式日期归一到「不晚于它的最近本地 enriched 交易日」。
+
+    看板 DatePicker 是通用日历, 周末/节假日也能选; 而 enriched 只按交易日
+    落盘分区, 精确匹配会返回一个全空的看板。这里从本地 DuckDB 视图解析,
+    不访问任何实时/外部数据源。解析失败时返回 None, 保持原行为。
+    """
+    try:
+        row = repo.execute_one("SELECT max(date) FROM kline_enriched WHERE date <= ?", [target])
+    except Exception:  # noqa: BLE001 - 测试桩/视图未就绪时退回原行为
+        return None
+    if not row or row[0] is None:
+        return None
+    value = row[0]
+    return value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
+
+
 def build_market_overview(
     repo,
     quote_service=None,
@@ -402,12 +419,17 @@ def build_market_overview(
         repo: KlineRepository(必填)。
         quote_service: QuoteService(可选;实时指数行情来源)。
         depth_service: DepthService(可选;五档封板修正)。
-        as_of: 指定日期,None 则取最新有数据日。
+        as_of: 指定日期,None 则取最新有数据日; 非交易日归一到最近交易日。
     """
     svc = ScreenerService(repo)
     # 调用方未指定日期时视为"最新"请求: 指数行情走实时缓存 (quote_service),
     # 其余装配仍以解析出的真实日期为准。显式指定日期(历史复盘)时才回退数据库。
     explicit_as_of = as_of is not None
+    requested_as_of = as_of
+    if explicit_as_of and repo is not None:
+        resolved = _resolve_trading_date(repo, as_of)
+        if resolved is not None:
+            as_of = resolved
     as_of = as_of or svc.latest_date()
     status = _quote_status(quote_service)
     indices = _index_quotes(repo, quote_service, None if not explicit_as_of else as_of)
@@ -415,6 +437,7 @@ def build_market_overview(
     if not as_of:
         return {
             "as_of": None,
+            "requested_as_of": str(requested_as_of) if requested_as_of else None,
             "quote_status": status,
             "indices": indices,
             "breadth": {"total": 0, "up": 0, "down": 0, "flat": 0, "up_pct": 0, "down_pct": 0},
@@ -593,6 +616,7 @@ def build_market_overview(
 
     return _json_safe({
         "as_of": str(as_of),
+        "requested_as_of": str(requested_as_of) if requested_as_of else None,
         "quote_status": status,
         "indices": indices,
         "breadth": {
