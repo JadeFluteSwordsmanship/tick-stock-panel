@@ -265,3 +265,39 @@ class WeStockCLIClient:
         if not all(isinstance(row, dict) for row in payload):
             raise WeStockError("WeStock 个股龙虎榜包含非对象记录")
         return payload
+
+    def etf_nav(self, symbols: list[str], start: str, end: str) -> list[dict[str, Any]]:
+        """ETF 单位净值与收盘价历史 (WeStock ``etf nav``)。
+
+        返回外层 JSON 数组, 每项含 ``code/date/closePrice/nav``。一次调用覆盖
+        多个标的与整段日期, 用于回补历史溢折率。
+        """
+        codes = [to_westock_symbol(symbol) for symbol in symbols]
+        if not codes:
+            return []
+        payload = self._run_json(
+            "etf", "nav", ",".join(codes), "--start", start, "--end", end,
+        )
+        if not isinstance(payload, list) or not all(
+            isinstance(row, dict) for row in payload
+        ):
+            raise WeStockError("WeStock ETF 净值 JSON 结构不是对象列表")
+        return payload
+
+    def etf_overview(self, symbols: list[str], date: str) -> list[dict[str, Any]]:
+        """指定交易日 ETF 概览 (WeStock ``etf overview``), 含 ``etfDisc`` 溢价率。
+
+        当日 NAV 尚未公布时 ``etf nav`` 会用收盘价占位; ``etfDisc`` 来自
+        实时/最近一期 IOPV, 可补足这种未完成 bar。
+        """
+        codes = [to_westock_symbol(symbol) for symbol in symbols]
+        if not codes:
+            return []
+        payload = self._run_json(
+            "etf", "overview", ",".join(codes), "--date", date,
+        )
+        if not isinstance(payload, list) or not all(
+            isinstance(row, dict) for row in payload
+        ):
+            raise WeStockError("WeStock ETF 概览 JSON 结构不是对象列表")
+        return payload

@@ -21,6 +21,7 @@ from app.api import (
     data,
     definitions,
     engine_jobs,
+    etf_research,
     events,
     ext_data,
     ext_pages,
@@ -733,6 +734,7 @@ app.include_router(guardian.router)
 app.include_router(lab.router)
 app.include_router(intraday.router)
 app.include_router(indices.router)
+app.include_router(etf_research.router)
 app.include_router(overview.router)
 app.include_router(pages_admin.router)
 app.include_router(paper.router)
