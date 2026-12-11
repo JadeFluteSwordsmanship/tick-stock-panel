@@ -32,6 +32,7 @@ _ALLOWED_EXACT = {
 _ALLOWED_PATTERNS = (
     re.compile(r"^user_data/custom_signals/[\w-]+\.json$"),
     re.compile(r"^user_data/custom_factors/[\w-]+\.json$"),
+    re.compile(r"^user_data/factor_synthesis/[\w-]+\.json$"),
     re.compile(r"^user_data/strategy_overrides/[\w-]+\.json$"),
     re.compile(r"^user_data/position_policies/[\w-]+\.py$"),
     re.compile(r"^strategies/(custom|ai|composite)/[\w-]+\.py$"),
@@ -95,6 +96,7 @@ def _portable_assets_present() -> list[str]:
         DATA_DIR / "user_data" / "custom_signals",
         DATA_DIR / "user_data" / "custom_factors",
         DATA_DIR / "user_data" / "strategy_overrides",
+        DATA_DIR / "user_data" / "factor_synthesis",
         DATA_DIR / "user_data" / "position_policies",
         DATA_DIR / "strategies" / "custom",
         DATA_DIR / "strategies" / "ai",
