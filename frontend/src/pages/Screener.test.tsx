@@ -97,6 +97,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
   localStorage.clear()
+  state.pool = ['minute', 'daily']
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} })
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected network request in Screener test') }))
   host = document.createElement('div')
@@ -242,4 +243,24 @@ it.each(['single', 'all'] as const)('refreshes %s strategy prices on ordinary qu
   await act(async () => { await vi.advanceTimersByTimeAsync(6_000) })
   expect(host.querySelector('output')?.textContent).toBe('000001.SZ 12 0.02')
   expect(api.screenerCachedSummary).toHaveBeenCalledTimes(1)
+})
+
+it('explains pool strategies hidden by the current asset type and switches to the ETF view', async () => {
+  state.pool = ['minute', 'daily', 'etf_rotation']
+  vi.mocked(api.screenerStrategies).mockResolvedValue({ presets: [
+    { id: 'minute', name: '分钟策略', source: 'custom', asset_types: ['stock'], timeframes: ['1m'] },
+    { id: 'daily', name: '日线策略', source: 'custom', asset_types: ['stock'], timeframes: ['1d'] },
+    { id: 'etf_rotation', name: 'ETF轮动', source: 'custom', asset_types: ['etf'], timeframes: ['1d'] },
+  ] } as any)
+  await render()
+  expect(host.textContent).toContain('策略池中有 1 个 ETF 策略（ETF轮动）')
+  expect(host.textContent).toContain('当前「股票」视图不显示')
+  expect(api.screenerRunPreset).not.toHaveBeenCalled()
+
+  await clickCard('切换到ETF查看')
+  expect(host.textContent).not.toContain('切换到ETF查看')
+  expect(host.textContent).toContain('策略池中有 2 个 股票 策略')
+
+  await clickCard('ETF轮动')
+  expect(api.screenerRunPreset).toHaveBeenCalledWith('etf_rotation', undefined, undefined, undefined, 'etf', '1d', true)
 })

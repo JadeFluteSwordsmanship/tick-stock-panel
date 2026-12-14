@@ -412,6 +412,9 @@ export function StrategyPoolDialog({ pool, onAdded, onClose }: Props) {
                         <span className="strategy-library-strategy-name min-w-0 break-words text-xs font-medium text-foreground" title={strategy.name}>{strategy.name}</span>
                         <span className={cn('shrink-0 rounded border px-1 py-px text-[10px] leading-tight', SOURCE_CLS[strategy.source] ?? SOURCE_CLS.custom)}>{SOURCE_LABEL[strategy.source] ?? strategy.source}</span>
                         <span className="shrink-0 text-[10px] text-muted">{strategy.timeframes?.includes('1m') ? '分钟' : '日线'}</span>
+                        <span className="shrink-0 rounded border border-border px-1 py-px text-[10px] leading-tight text-muted" title={`适用资产类型：${(strategy.asset_types ?? ['stock']).join(' / ')}`}>
+                          {strategy.asset_types?.includes('etf') && !strategy.asset_types?.includes('stock') ? '仅 ETF' : strategy.asset_types?.includes('etf') ? '股票 + ETF' : '仅股票'}
+                        </span>
                       </div>
                       <p className="mt-0.5 truncate text-[10px] leading-4 text-muted" title={`${strategy.id}${meta?.added_at ? ` · 加入于 ${fmtTime(meta.added_at)}` : ''}`}>{strategy.id}{meta?.added_at && <span className="ml-2">加入于 {fmtTime(meta.added_at)}</span>}</p>
                       {strategy.description && <p className="mt-0.5 truncate text-[11px] leading-4 text-secondary" title={strategy.description}>{strategy.description}</p>}

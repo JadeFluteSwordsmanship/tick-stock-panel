@@ -279,6 +279,13 @@ export function Screener() {
     [strategyPresets],
   )
   const visiblePool = useMemo(() => pool.filter(id => availableStrategyIds.has(id)), [pool, availableStrategyIds])
+  // 池内但不属于当前资产类型的策略: 给一条可切换的提示, 而不是静默隐藏卡片。
+  const hiddenAssetStrategies = useMemo(() => {
+    const inPool = new Set(pool)
+    return (strategies.data?.presets ?? []).filter(
+      s => inPool.has(s.id) && !(s.asset_types ?? ['stock']).includes(assetType),
+    )
+  }, [strategies.data, pool, assetType])
 
   // 卡片显示: 按周期筛选 (all=全部, 1d=仅日线, 1m=仅分钟); 未声明 timeframes 视为日线
   // 顺序 = 池顺序 (排序/分组/归档在策略池弹窗左侧管理)
@@ -1160,6 +1167,18 @@ export function Screener() {
                   {tab.name}<span className="ml-1 tabular-nums text-muted">{tab.ids.length}</span>
                 </button>
               ))}
+            </div>
+          )}
+          {/* 池里的策略可能属于另一种资产类型 (如 ETF 轮动), 卡片被资产类型过滤后
+              静默不渲染会让人以为策略丢了 —— 明确提示并给出一键切换入口。 */}
+          {hiddenAssetStrategies.length > 0 && (
+            <div role="status" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-btn border border-accent/25 bg-accent/5 px-3 py-2 text-[11px] leading-5 text-secondary">
+              <span>策略池中有 {hiddenAssetStrategies.length} 个 {assetType === 'stock' ? 'ETF' : '股票'} 策略（{hiddenAssetStrategies.map(s => s.name).join('、')}），当前「{assetType === 'stock' ? '股票' : 'ETF'}」视图不显示。</span>
+              <button type="button"
+                onClick={() => { setAssetType(assetType === 'stock' ? 'etf' : 'stock'); setActiveStrategy(null); setResult(null); setShowAll(false) }}
+                className="shrink-0 rounded border border-accent/40 px-1.5 py-px text-[11px] text-accent transition-colors hover:bg-accent/10">
+                切换到{assetType === 'stock' ? 'ETF' : '股票'}查看
+              </button>
             </div>
           )}
           <div className={cardWrapCls(cardSize)}>{renderPoolCards(activePoolIds)}</div>

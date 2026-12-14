@@ -73,24 +73,66 @@ def _fetch_instruments_via_provider() -> list[dict] | None:
     return rows
 
 
+def _retain_failed_exchanges(
+    df: pl.DataFrame, data_dir: Path, successful: set[str]
+) -> pl.DataFrame:
+    """部分交易所拉取失败时, 保留历史维表里这些交易所的旧行。
+
+    维表是整表覆盖写: 早期实现只要 SZ 一次超时/限流, 新表就只有 SH+BJ,
+    深市 ~3000 只标的的 name/total_shares/float_shares 全部消失 —— 自选页与
+    监控播报只剩代码, 依赖换手率/流通市值的策略也会筛不出深市股票。
+    这里按交易所粒度做 fail-closed: 失败交易所沿用旧行, 直到下次成功才更新。
+    """
+    failed = [ex for ex in _EXCHANGES if ex not in successful]
+    if not failed:
+        return df
+    path = data_dir / "instruments" / "instruments.parquet"
+    if not path.exists():
+        logger.warning("instruments %s 同步失败且无历史维表, 本次结果不完整", "/".join(failed))
+        return df
+    try:
+        existing = pl.read_parquet(path, glob=False)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("instruments 历史维表读取失败, 无法保留失败交易所: %s", e)
+        return df
+    if "exchange" not in existing.columns or "symbol" not in existing.columns:
+        return df
+    keep = existing.filter(pl.col("exchange").is_in(failed))
+    if keep.is_empty():
+        return df
+    # diagonal_relaxed 补齐历史表缺失的列, 再收敛到本次 schema; 新数据优先去重。
+    merged = pl.concat([df, keep], how="diagonal_relaxed").select(df.columns)
+    merged = merged.unique(subset=["symbol"], keep="first", maintain_order=True)
+    logger.warning(
+        "instruments %s 同步失败, 保留历史维表 %d 行 (本次新数据 %d 行)",
+        "/".join(failed), keep.height, df.height,
+    )
+    return merged
+
+
 def sync_instruments(data_dir: Path) -> int:
     """全量同步标的维表 → data/instruments/instruments.parquet。
 
     返回写入的行数。
     """
     all_rows = _fetch_instruments_via_provider()
+    successful_exchanges: set[str] | None = None
     if all_rows is None:
         # 未命中非 tickflow provider → 走 tickflow 直连
         tf = get_client()
         # 免费接口的限价来自历史行情，不能盖上同步日期当作当日权威价。
         current_limits = tf_client.current_mode() == "api_key"
         all_rows = []
+        successful_exchanges = set()
         for ex in _EXCHANGES:
             try:
                 items = tf.exchanges.get_instruments(ex, instrument_type="stock")
                 if items:
                     all_rows.extend(_flatten_instruments(items, current_limits=current_limits))
+                    successful_exchanges.add(ex)
                     logger.info("instruments %s: %d stocks", ex, len(items))
+                else:
+                    logger.warning("instruments %s: 上游返回空列表", ex)
             except Exception as e:
                 logger.warning("get_instruments(%s) failed: %s", ex, e)
 
@@ -99,6 +141,8 @@ def sync_instruments(data_dir: Path) -> int:
 
     df = pl.DataFrame(all_rows)
     df = _preserve_instrument_fields(df, data_dir)
+    if successful_exchanges is not None:
+        df = _retain_failed_exchanges(df, data_dir, successful_exchanges)
     df = df.with_columns(pl.lit(cn_today()).alias("as_of"))
 
     out = data_dir / "instruments" / "instruments.parquet"

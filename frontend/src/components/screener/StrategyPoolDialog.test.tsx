@@ -482,3 +482,15 @@ it('manages groups in the dedicated modal and deletes a group back to ungrouped'
   expect(calls).toContain('delete-group:g1')
   expect(groupChip('短线')).toBeNull()
 })
+
+it('shows the asset type badge so an ETF-only strategy is not mistaken for a stock strategy', async () => {
+  const etfRotation = mkStrategy({ id: 'custom_etf_momentum_rotation', name: 'ETF动量轮动', source: 'custom', asset_types: ['etf'] })
+  const multiAsset = mkStrategy({ id: 'multi_asset', name: '股债轮动', source: 'custom', asset_types: ['stock', 'etf'] })
+  mockStrategyList.mockResolvedValue({ strategies: [builtinPublic, etfRotation, multiAsset] })
+  await render()
+  expect(library().textContent).toContain('仅股票')
+  expect(library().textContent).toContain('仅 ETF')
+  expect(library().textContent).toContain('股票 + ETF')
+  const badge = [...library().querySelectorAll('[title]')].find(el => el.getAttribute('title') === '适用资产类型：etf')
+  expect(badge).toBeTruthy()
+})
