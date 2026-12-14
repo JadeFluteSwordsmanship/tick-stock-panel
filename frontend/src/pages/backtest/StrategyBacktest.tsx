@@ -994,6 +994,15 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
   const [libraryGroup, setLibraryGroup] = useState('all')
   const [symbols, setSymbols] = useState(snapshotInput?.symbols.join(',') ?? saved?.symbols ?? '')
   const [assetType, setAssetType] = useState<'stock' | 'etf'>(snapshotInput ? 'stock' : saved?.assetType ?? 'stock')
+  /** 资产类型是回测策略列表的硬过滤条件 (api.screenerStrategies(assetType, ...))。
+      切换时必须同步清掉股票视角下的策略/股票池/候选过滤, 与「回测范围」按钮同语义。 */
+  const switchAssetType = (next: 'stock' | 'etf') => {
+    if (next === assetType) return
+    setAssetType(next)
+    setSelectedStrategy(null)
+    setSymbols('')
+    setCandidateFilterVersion(undefined)
+  }
   const [priceBasis, setPriceBasis] = useState<BacktestPriceBasis>(snapshotInput ? 'qfq' : readPriceBasis(saved?.priceBasis))
   const dynamicMode = priceBasis === 'dynamic'
   const enginePriceViews = useQuery({
@@ -1161,6 +1170,20 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
   const strategyList = useMemo(() => (strategies.data?.presets ?? []).filter(
     item => !snapshotInput || item.execution_backend !== 'minute_filter',
   ), [strategies.data, snapshotInput])
+  // 另一资产类型的策略数量: 用于告诉用户「策略没丢, 只是当前资产类型不显示」。
+  const otherAssetType = assetType === 'stock' ? 'etf' : 'stock'
+  const otherAssetStrategies = useQuery({
+    queryKey: QK.screenerStrategies(otherAssetType, strategyTimeframe),
+    queryFn: () => api.screenerStrategies(otherAssetType, strategyTimeframe),
+    enabled: !snapshotInput,
+  })
+  const hiddenAssetStrategies = useMemo(
+    () => selectableStrategies(otherAssetStrategies.data?.presets ?? [])
+      // 后端已按 asset_type 过滤, 这里再按声明的资产类型核一遍, 避免把
+      // 未声明/旧格式的股票策略误报成「另一个资产类型还有策略」。
+      .filter(st => (st.asset_types ?? ['stock']).includes(otherAssetType)),
+    [otherAssetStrategies.data, otherAssetType],
+  )
   const libraryGroups = useMemo(() => strategyChoiceGroups(strategyList), [strategyList])
   const effectiveLibraryGroup = libraryGroup === 'all' || libraryGroups.some(group => group.id === libraryGroup)
     ? libraryGroup : 'all'
@@ -1744,7 +1767,8 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
   const selectedStrategyName = detail?.name ?? strategyList.find(st => st.id === selectedStrategy)?.name ?? '未选择策略'
   const selectedStrategySource = detail?.source ?? strategyList.find(st => st.id === selectedStrategy)?.source
   const stockPoolCount = symbols.split(',').map(s => s.trim()).filter(Boolean).length
-  const stockPoolSummary = stockPoolCount > 0 ? `股票池 已限定 ${stockPoolCount} 只` : '股票池 全市场'
+  // 把资产类型写进配置摘要, 避免「只看到股票策略」时还得进编辑弹窗找原因。
+  const stockPoolSummary = `${assetType === 'etf' ? 'ETF' : '股票'} · ${stockPoolCount > 0 ? `池 已限定 ${stockPoolCount} 只` : '池 全市场'}`
   const resultStartDate = result?.config?.start ?? result?.equity_curve?.[0]?.date ?? start
   const resultEndDate = result?.config?.end ?? result?.equity_curve?.[result.equity_curve.length - 1]?.date ?? end
   const resultTradeDays = result?.equity_curve?.length ?? 0
@@ -1871,7 +1895,27 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
         )}
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-medium text-secondary">选择策略</label>
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-medium text-secondary">选择策略</label>
+              {/* 资产类型直接决定策略列表 (ETF 策略只在 ETF 视图出现)。原来只能进
+                  「回测配置 → 编辑 → 回测范围」切换, 藏得太深, 这里给出可见入口。 */}
+              {!snapshotInput && (
+                <div aria-label="回测资产类型" className="inline-flex h-6 overflow-hidden rounded-btn border border-border">
+                  {(['stock', 'etf'] as const).map(t => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => switchAssetType(t)}
+                      title={t === 'etf' ? '切换到 ETF 资产类型, 显示 ETF 策略' : '切换到股票资产类型, 显示股票策略'}
+                      className={`h-full px-2 text-[10px] font-medium transition-colors cursor-pointer
+                        ${assetType === t ? 'bg-accent/15 text-accent' : 'text-muted hover:text-foreground hover:bg-elevated'}`}
+                    >
+                      {t === 'stock' ? '股票' : 'ETF'}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             {/* 分钟K成交 — 日线策略专属 (分钟策略入场天然按触发分钟成交) */}
             {!snapshotInput && !dynamicMode && !isMinuteStrategy && (
             <div className="flex items-center gap-1">
@@ -1926,6 +1970,22 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
                 <span className="font-medium">分钟K成交价</span>
                 ：默认在成交日细化穿越价/VWAP；选择“信号触发卖出”时，会对兼容的卖出信号做分钟回放。需本地有足够的分钟K历史。
               </div>
+            </div>
+          )}
+          {/* 跨资产类型策略提示: 与选股页一致, 不让人以为策略丢了。 */}
+          {!snapshotInput && hiddenAssetStrategies.length > 0 && (
+            <div role="status" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-btn border border-accent/25 bg-accent/5 px-2 py-1.5 text-[10px] leading-5 text-secondary">
+              <span>
+                当前「{assetType === 'stock' ? '股票' : 'ETF'}」视图只列出对应资产的策略；另有 {hiddenAssetStrategies.length} 个
+                {' '}{otherAssetType === 'etf' ? 'ETF' : '股票'} 策略（{hiddenAssetStrategies.slice(0, 3).map(strategyOptionLabel).join('、')}{hiddenAssetStrategies.length > 3 ? ' 等' : ''}）。
+              </span>
+              <button
+                type="button"
+                onClick={() => switchAssetType(otherAssetType)}
+                className="shrink-0 rounded border border-accent/40 px-1.5 py-px text-[10px] text-accent transition-colors hover:bg-accent/10"
+              >
+                切换到{otherAssetType === 'etf' ? 'ETF' : '股票'}查看
+              </button>
             </div>
           )}
           <div className="overflow-hidden rounded-input border border-border bg-surface">
@@ -3534,7 +3594,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
                         <button
                           key={t}
                           type="button"
-                          onClick={() => { setAssetType(t); setSelectedStrategy(null); setSymbols(''); setCandidateFilterVersion(undefined) }}
+                          onClick={() => switchAssetType(t)}
                           className={`h-full px-3 text-xs font-medium transition-colors cursor-pointer
                             ${assetType === t ? 'bg-accent/10 text-accent' : 'text-muted hover:text-foreground'}`}
                         >

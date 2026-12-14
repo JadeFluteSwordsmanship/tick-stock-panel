@@ -289,3 +289,30 @@ it('runs authorized dynamic adjustment in the existing strategy form', async () 
   await changePrice('hfq')
   expect(runButton()).toBeDefined()
 })
+
+it('surfaces ETF strategies hidden by the stock asset type and switches the backtest asset type', async () => {
+  const { api } = await import('@/lib/api')
+  vi.mocked(api.dataStatus).mockResolvedValue(readyNoData)
+  const preset = (id: string, name: string, assetTypes: string[]) => ({
+    id, name, source: 'custom', asset_types: assetTypes, timeframes: ['1d'],
+  }) as unknown as StrategyDetail
+  vi.mocked(api.screenerStrategies).mockImplementation(async (assetType) => ({
+    presets: assetType === 'etf'
+      ? [preset('custom_etf_momentum_rotation', 'ETF 一月动量轮动', ['etf'])]
+      : [preset('custom_cf002_top5_hold3', 'cf002 前5 · 持有3日', ['stock'])],
+    load_errors: [], legacy_migration: undefined,
+  }))
+  await renderPage()
+  expect(host.textContent).toContain('另有 1 个 ETF 策略（ETF 一月动量轮动）')
+  expect(host.textContent).toContain('股票 · 池 全市场')
+
+  const switcher = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('切换到ETF查看'))!
+  expect(switcher).toBeTruthy()
+  await act(async () => switcher.click())
+  await act(async () => { await new Promise(r => setTimeout(r, 80)) })
+
+  expect(api.screenerStrategies).toHaveBeenCalledWith('etf', 'all')
+  expect(host.textContent).toContain('ETF · 池 全市场')
+  expect(host.textContent).toContain('另有 1 个 股票 策略')
+  expect(host.textContent).toContain('ETF 一月动量轮动')
+})
